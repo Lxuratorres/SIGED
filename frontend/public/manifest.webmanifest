@@ -1,0 +1,9 @@
+{
+  "name": "SIGED – Gestión predictiva de camas",
+  "short_name": "SIGED",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f8",
+  "theme_color": "#0f4c5c",
+  "lang": "es"
+}

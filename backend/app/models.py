@@ -1,0 +1,88 @@
+"""Tablas de la base de datos de SIGED."""
+from datetime import datetime
+
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+def ahora() -> datetime:
+    return datetime.now()
+
+
+class Paciente(Base):
+    """Paciente hospitalizado. Solo se guarda un código anónimo, nunca el nombre."""
+    __tablename__ = "pacientes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[str] = mapped_column(String(20), unique=True)  # ej. P-0001
+    edad: Mapped[int] = mapped_column(Integer)
+    diagnostico_cie10: Mapped[str] = mapped_column(String(10))
+    grupo_diagnostico: Mapped[str] = mapped_column(String(40))
+    severidad: Mapped[int] = mapped_column(Integer)  # 1 leve - 4 extrema
+    tipo_ingreso: Mapped[str] = mapped_column(String(20))  # urgencias, programado, remision, uci
+    procedimiento_quirurgico: Mapped[int] = mapped_column(Integer, default=0)  # 0/1
+    ingreso: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+    egreso: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    # Predicción de la IA (días totales de estancia)
+    estancia_p50: Mapped[float | None] = mapped_column(Float, nullable=True)
+    estancia_p80: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Lo que registra el médico en la evolución diaria
+    evolucion: Mapped[str] = mapped_column(String(30), default="sin_registro")
+    fecha_egreso_medico: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Cama(Base):
+    __tablename__ = "camas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[str] = mapped_column(String(20), unique=True)  # ej. H-301
+    area: Mapped[str] = mapped_column(String(60))
+    estado: Mapped[str] = mapped_column(String(30), default="DISPONIBLE")
+    estado_desde: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+    paciente_id: Mapped[int | None] = mapped_column(ForeignKey("pacientes.id"), nullable=True)
+    reserva_id: Mapped[int | None] = mapped_column(ForeignKey("reservas.id"), nullable=True)
+
+    paciente: Mapped[Paciente | None] = relationship(foreign_keys=[paciente_id])
+
+
+class EventoCama(Base):
+    """Trazabilidad: cada cambio de estado con hora, persona y rol."""
+    __tablename__ = "eventos_cama"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cama_id: Mapped[int] = mapped_column(ForeignKey("camas.id"))
+    estado_anterior: Mapped[str] = mapped_column(String(30))
+    estado_nuevo: Mapped[str] = mapped_column(String(30))
+    usuario: Mapped[str] = mapped_column(String(60))
+    rol: Mapped[str] = mapped_column(String(30))
+    nota: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fecha: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+
+
+class Alerta(Base):
+    __tablename__ = "alertas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cama_id: Mapped[int] = mapped_column(ForeignKey("camas.id"))
+    estado: Mapped[str] = mapped_column(String(30))
+    rol_responsable: Mapped[str] = mapped_column(String(30))
+    mensaje: Mapped[str] = mapped_column(Text)
+    creada: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+    resuelta: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Reserva(Base):
+    """Reserva de cama tipo hotel: cirugía programada, traslado de UCI o remisión."""
+    __tablename__ = "reservas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(20))  # cirugia, uci, remision
+    referencia: Mapped[str] = mapped_column(String(60))  # código de la cirugía o remisión
+    especialidad: Mapped[str] = mapped_column(String(60), default="")
+    fecha_requerida: Mapped[datetime] = mapped_column(DateTime)
+    estado: Mapped[str] = mapped_column(String(20), default="pendiente")  # pendiente, asignada, atendida
+    cama_id: Mapped[int | None] = mapped_column(ForeignKey("camas.id", use_alter=True), nullable=True)
+    creada: Mapped[datetime] = mapped_column(DateTime, default=ahora)

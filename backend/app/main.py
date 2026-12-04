@@ -1,0 +1,180 @@
+"""API de SIGED – Sistema Inteligente de Gestión de camas hospitalarias.
+
+Documentación interactiva en http://localhost:8000/docs
+"""
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import servicios
+from .config import CORS_ORIGINS, SLA_CHECK_SECONDS
+from .db import Base, SessionLocal, engine, get_db
+from .esquemas import CambioEstado, Evolucion, Ingreso, NuevaReserva, Usuario
+from .estados import NOMBRES, SLA, TRANSICIONES, ROL_QUE_REGISTRA, TransicionInvalida
+from .fhir import router as fhir_router
+from .models import Alerta, Cama, EventoCama, Paciente, Reserva
+
+logging.basicConfig(level=logging.INFO)
+
+
+async def vigilar_sla():
+    """Revisa en segundo plano los tiempos máximos y genera alertas."""
+    while True:
+        with SessionLocal() as db:
+            servicios.revisar_sla(db)
+        await asyncio.sleep(SLA_CHECK_SECONDS)
+
+
+@asynccontextmanager
+async def ciclo_vida(app: FastAPI):
+    Base.metadata.create_all(engine)
+    tarea = asyncio.create_task(vigilar_sla())
+    yield
+    tarea.cancel()
+
+
+app = FastAPI(title="SIGED API", version="0.1.0", lifespan=ciclo_vida,
+              description="Gestión predictiva de camas hospitalarias – prototipo para Clínica Medihelp")
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+app.include_router(fhir_router, prefix="/api")
+
+
+def _cama(db: Session, cama_id: int) -> Cama:
+    cama = db.get(Cama, cama_id)
+    if not cama:
+        raise HTTPException(404, "Cama no encontrada")
+    return cama
+
+
+def _cama_json(c: Cama) -> dict:
+    sla = SLA.get(c.estado)
+    return {
+        "id": c.id, "codigo": c.codigo, "area": c.area, "estado": c.estado,
+        "estado_nombre": NOMBRES[c.estado],
+        "estado_desde": c.estado_desde.isoformat(timespec="minutes"),
+        "minutos_en_estado": round(servicios.minutos_en_estado(c)),
+        "sla_minutos": sla["minutos"] if sla else None,
+        "siguientes": [{"estado": e, "nombre": NOMBRES[e], "roles": ROL_QUE_REGISTRA[e]}
+                       for e in TRANSICIONES[c.estado]],
+        "paciente": None if not c.paciente else {
+            "id": c.paciente.id, "codigo": c.paciente.codigo, "edad": c.paciente.edad,
+            "diagnostico_cie10": c.paciente.diagnostico_cie10,
+            "grupo_diagnostico": c.paciente.grupo_diagnostico,
+            "severidad": c.paciente.severidad, "tipo_ingreso": c.paciente.tipo_ingreso,
+            "prediccion": servicios.info_prediccion(c.paciente),
+        },
+        "reserva_id": c.reserva_id,
+    }
+
+
+@app.get("/api/salud", tags=["General"])
+def salud():
+    return {"estado": "ok"}
+
+
+@app.get("/api/estados", tags=["General"], summary="Estados, transiciones y tiempos máximos")
+def estados():
+    return {"nombres": NOMBRES, "transiciones": TRANSICIONES, "roles": ROL_QUE_REGISTRA, "sla": SLA}
+
+
+@app.get("/api/camas", tags=["Camas"])
+def listar_camas(db: Session = Depends(get_db)):
+    return [_cama_json(c) for c in db.scalars(select(Cama).order_by(Cama.codigo))]
+
+
+@app.post("/api/camas/{cama_id}/estado", tags=["Camas"], summary="Cambiar el estado de una cama (un toque)")
+def cambiar_estado(cama_id: int, cambio: CambioEstado, db: Session = Depends(get_db)):
+    cama = _cama(db, cama_id)
+    try:
+        servicios.transicionar(db, cama, cambio.estado_nuevo, cambio.usuario, cambio.rol, cambio.nota)
+    except TransicionInvalida as e:
+        raise HTTPException(409, str(e))
+    return _cama_json(cama)
+
+
+@app.get("/api/camas/{cama_id}/historial", tags=["Camas"], summary="Trazabilidad de la cama")
+def historial(cama_id: int, db: Session = Depends(get_db)):
+    _cama(db, cama_id)
+    eventos = db.scalars(select(EventoCama).where(EventoCama.cama_id == cama_id).order_by(EventoCama.fecha.desc()))
+    return [{"fecha": e.fecha.isoformat(timespec="seconds"), "de": NOMBRES.get(e.estado_anterior, e.estado_anterior),
+             "a": NOMBRES[e.estado_nuevo], "usuario": e.usuario, "rol": e.rol, "nota": e.nota} for e in eventos]
+
+
+@app.post("/api/camas/{cama_id}/ingreso", tags=["Pacientes"], summary="Admitir un paciente y predecir su estancia")
+def ingresar(cama_id: int, datos: Ingreso, db: Session = Depends(get_db)):
+    cama = _cama(db, cama_id)
+    try:
+        p = servicios.admitir(db, cama, datos.model_dump(exclude={"usuario", "rol"}), datos.usuario, datos.rol)
+    except TransicionInvalida as e:
+        raise HTTPException(409, str(e))
+    return {"paciente": p.codigo, "prediccion": servicios.info_prediccion(p)}
+
+
+@app.post("/api/pacientes/{paciente_id}/evolucion", tags=["Pacientes"],
+          summary="Evolución diaria del médico: actualiza la predicción")
+def evolucion(paciente_id: int, ev: Evolucion, db: Session = Depends(get_db)):
+    p = db.get(Paciente, paciente_id)
+    if not p:
+        raise HTTPException(404, "Paciente no encontrado")
+    servicios.registrar_evolucion(db, p, ev.evolucion, ev.fecha_egreso_medico)
+    return servicios.info_prediccion(p)
+
+
+@app.get("/api/pronostico", tags=["Pronóstico"], summary="Camas que se liberan vs. demanda (24 y 48 h)")
+def pronostico(db: Session = Depends(get_db)):
+    return [servicios.pronostico(db, 24), servicios.pronostico(db, 48)]
+
+
+@app.get("/api/reservas", tags=["Reservas"])
+def listar_reservas(db: Session = Depends(get_db)):
+    reservas = db.scalars(select(Reserva).order_by(Reserva.fecha_requerida))
+    return [{"id": r.id, "tipo": r.tipo, "referencia": r.referencia, "especialidad": r.especialidad,
+             "fecha_requerida": r.fecha_requerida.isoformat(timespec="minutes"), "estado": r.estado,
+             "cama": db.get(Cama, r.cama_id).codigo if r.cama_id else None} for r in reservas]
+
+
+@app.post("/api/reservas", tags=["Reservas"])
+def crear_reserva(r: NuevaReserva, db: Session = Depends(get_db)):
+    reserva = Reserva(**r.model_dump())
+    db.add(reserva)
+    db.commit()
+    return {"id": reserva.id}
+
+
+@app.post("/api/reservas/{reserva_id}/asignar", tags=["Reservas"], summary="Asignar una cama disponible")
+def asignar(reserva_id: int, u: Usuario, db: Session = Depends(get_db)):
+    reserva = db.get(Reserva, reserva_id)
+    if not reserva or reserva.estado != "pendiente":
+        raise HTTPException(404, "Reserva no encontrada o ya asignada")
+    try:
+        servicios.asignar_reserva(db, reserva, u.usuario, u.rol)
+    except (ValueError, TransicionInvalida) as e:
+        raise HTTPException(409, str(e))
+    return {"reserva": reserva.id, "cama": db.get(Cama, reserva.cama_id).codigo}
+
+
+@app.get("/api/alertas", tags=["Alertas"])
+def listar_alertas(abiertas: bool = True, db: Session = Depends(get_db)):
+    q = select(Alerta).order_by(Alerta.creada.desc())
+    if abiertas:
+        q = q.where(Alerta.resuelta.is_(None))
+    return [{"id": a.id, "cama": db.get(Cama, a.cama_id).codigo, "estado": NOMBRES[a.estado],
+             "responsable": a.rol_responsable, "mensaje": a.mensaje,
+             "creada": a.creada.isoformat(timespec="minutes"),
+             "resuelta": a.resuelta.isoformat(timespec="minutes") if a.resuelta else None}
+            for a in db.scalars(q)]
+
+
+@app.post("/api/alertas/revisar", tags=["Alertas"], summary="Forzar revisión de tiempos máximos")
+def revisar(db: Session = Depends(get_db)):
+    return {"nuevas": len(servicios.revisar_sla(db))}
+
+
+@app.get("/api/indicadores", tags=["Indicadores"])
+def indicadores(db: Session = Depends(get_db)):
+    return servicios.indicadores(db)

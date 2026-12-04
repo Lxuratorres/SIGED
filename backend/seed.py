@@ -1,0 +1,95 @@
+"""Carga datos de demostración: 20 camas de un piso de hospitalización con pacientes simulados.
+
+Uso:  python seed.py          (borra y vuelve a crear la base de datos)
+Todos los pacientes son ficticios y se identifican solo con un código.
+"""
+import random
+from datetime import datetime, timedelta
+
+from app import prediccion
+from app.config import DEMO_TIME_FACTOR
+from app.db import Base, SessionLocal, engine
+from app.models import Cama, EventoCama, Paciente, Reserva
+from ml.datos_sinteticos import CODIGOS_EJEMPLO, grupo_desde_cie10
+
+random.seed(3)
+AREA = "Hospitalización – Piso 3"
+
+# (estado, horas en ese estado, días hospitalizado)
+PLAN = (
+    [("OCUPADA", 0, d) for d in (0.3, 0.8, 1.2, 1.9, 2.4, 3.1, 3.6, 4.2, 5.0, 6.5, 0.5, 2.0)]
+    + [("EGRESO_PROBABLE", 3, 4.0), ("EGRESO_PROBABLE", 1, 5.5)]
+    + [("ALTA_MEDICA", 2.5, 3.0)]   # supera el máximo de 2 h -> genera alerta a facturación
+    + [("FACTURADA", 0.5, 2.0)]
+    + [("LIMPIEZA", 0.4, None)]
+    + [("ALISTAMIENTO", 0.2, None)]
+    + [("DISPONIBLE", 1, None), ("DISPONIBLE", 3, None)]
+)
+
+
+def paciente_aleatorio(n: int, dias: float) -> Paciente:
+    letra = random.choice(list(CODIGOS_EJEMPLO))
+    cie10 = random.choice(CODIGOS_EJEMPLO[letra])
+    datos = dict(edad=random.randint(18, 90), severidad=random.choice([1, 2, 2, 3, 4]),
+                 tipo_ingreso=random.choice(["urgencias", "urgencias", "programado", "remision", "uci"]),
+                 procedimiento_quirurgico=random.choice([0, 0, 1]))
+    grupo = grupo_desde_cie10(cie10)
+    p50, p80 = prediccion.predecir_total(datos["edad"], grupo, datos["severidad"],
+                                         datos["tipo_ingreso"], datos["procedimiento_quirurgico"])
+    return Paciente(codigo=f"P-{n:04d}", diagnostico_cie10=cie10, grupo_diagnostico=grupo,
+                    ingreso=datetime.now() - timedelta(days=dias), estancia_p50=p50, estancia_p80=p80, **datos)
+
+
+def agregar_historial(db, cama_id: int, inicio: datetime):
+    """Un egreso pasado completo, con los tiempos típicos de hoy (línea base de ~8 h del alta a cama lista)."""
+    pasos = [("OCUPADA", "ALTA_MEDICA", "medico", 0), ("ALTA_MEDICA", "FACTURADA", "facturacion", 3.5),
+             ("FACTURADA", "PACIENTE_SALIO", "enfermeria", 1.5), ("PACIENTE_SALIO", "LIMPIEZA", "servicios_generales", 2.0),
+             ("LIMPIEZA", "ALISTAMIENTO", "servicios_generales", 1.0), ("ALISTAMIENTO", "DISPONIBLE", "mantenimiento", 0.5)]
+    t = inicio
+    for anterior, nuevo, rol, horas in pasos:
+        t = t + timedelta(hours=horas * random.uniform(0.7, 1.3))
+        db.add(EventoCama(cama_id=cama_id, estado_anterior=anterior, estado_nuevo=nuevo,
+                          usuario="historico", rol=rol, fecha=t, nota="Egreso histórico (demostración)"))
+
+
+def main():
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    ahora = datetime.now()
+    with SessionLocal() as db:
+        n = 0
+        for i, (estado, horas, dias) in enumerate(PLAN, start=1):
+            cama = Cama(codigo=f"H-3{i:02d}", area=AREA, estado=estado,
+                        estado_desde=ahora - timedelta(hours=horas / DEMO_TIME_FACTOR))
+            if dias is not None and estado in ("OCUPADA", "EGRESO_PROBABLE", "ALTA_MEDICA", "FACTURADA"):
+                n += 1
+                p = paciente_aleatorio(n, dias)
+                if estado == "EGRESO_PROBABLE":
+                    p.evolucion = "alta_probable_24_48"
+                db.add(p)
+                db.flush()
+                cama.paciente_id = p.id
+            db.add(cama)
+            db.flush()
+            if i > len(PLAN) - 6:
+                agregar_historial(db, cama.id, ahora - timedelta(days=random.uniform(2, 6)))
+            db.add(EventoCama(cama_id=cama.id, estado_anterior="DISPONIBLE", estado_nuevo=estado,
+                              usuario="carga.inicial", rol="coordinacion", fecha=cama.estado_desde,
+                              nota="Estado inicial de la demostración"))
+        manana = (ahora + timedelta(days=1)).replace(hour=7, minute=0, second=0, microsecond=0)
+        db.add_all([
+            Reserva(tipo="cirugia", referencia="CX-2026-0457", especialidad="Ortopedia", fecha_requerida=manana),
+            Reserva(tipo="cirugia", referencia="CX-2026-0458", especialidad="Cirugía general", fecha_requerida=manana),
+            Reserva(tipo="cirugia", referencia="CX-2026-0461", especialidad="Urología",
+                    fecha_requerida=manana + timedelta(days=1)),
+            Reserva(tipo="uci", referencia="UCI-CAMA-04", especialidad="Medicina interna",
+                    fecha_requerida=ahora + timedelta(hours=6)),
+            Reserva(tipo="remision", referencia="REF-ESE-0193", especialidad="Neumología",
+                    fecha_requerida=ahora + timedelta(hours=20)),
+        ])
+        db.commit()
+    print(f"Datos de demostración cargados: {len(PLAN)} camas, {n} pacientes, 5 reservas")
+
+
+if __name__ == "__main__":
+    main()

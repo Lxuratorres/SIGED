@@ -1,0 +1,24 @@
+# Secretos
+.env
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Base de datos local y modelo entrenado (se regeneran)
+*.db
+backend/ml/modelo_estancia.joblib
+backend/ml/*.csv
+
+# Node
+node_modules/
+frontend/dist/
+
+# Sistema
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
