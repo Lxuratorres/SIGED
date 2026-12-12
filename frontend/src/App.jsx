@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api.js'
+import Logo from './components/Logo.jsx'
+import Recorrido from './components/Recorrido.jsx'
 import MapaCamas from './components/MapaCamas.jsx'
 import DetalleCama from './components/DetalleCama.jsx'
+import Cuellos from './components/Cuellos.jsx'
 import Pronostico from './components/Pronostico.jsx'
 import Reservas from './components/Reservas.jsx'
 import Alertas from './components/Alertas.jsx'
@@ -16,9 +19,11 @@ export const ROLES = {
   servicios_generales: 'Servicios generales',
   mantenimiento: 'Mantenimiento',
   admisiones: 'Admisiones',
+  sistema: 'Registro automático',
 }
+const ROLES_ELEGIBLES = Object.entries(ROLES).filter(([k]) => k !== 'sistema')
 
-const PESTANAS = ['Mapa de camas', 'Pronóstico', 'Reservas', 'Alertas', 'Indicadores']
+const PESTANAS = ['Recorrido del paciente', 'Mapa de camas', 'Cuellos de botella', 'Alertas', 'Reservas', 'Pronóstico', 'Indicadores']
 
 export default function App() {
   const [pestana, setPestana] = useState(PESTANAS[0])
@@ -51,14 +56,17 @@ export default function App() {
   return (
     <div className="app">
       <header className="cabecera">
-        <div>
-          <h1>SIGED</h1>
-          <span className="subtitulo">Gestión predictiva de camas · Clínica Medihelp (prototipo)</span>
+        <div className="marca">
+          <Logo />
+          <div>
+            <h1>SIGED</h1>
+            <span className="subtitulo">Trazabilidad del paciente y gestión de camas · Clínica Medihelp (prototipo)</span>
+          </div>
         </div>
         <label className="rol">
-          Estoy usando SIGED como:
+          Estoy usando SIGED como
           <select value={usuario.rol} onChange={(e) => cambiarRol(e.target.value)}>
-            {Object.entries(ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {ROLES_ELEGIBLES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
       </header>
@@ -75,6 +83,7 @@ export default function App() {
       {error && <div className="error">{error}</div>}
 
       <main>
+        {pestana === 'Recorrido del paciente' && <Recorrido onCambio={recargar} />}
         {pestana === 'Mapa de camas' && (
           <div className="mapa-y-detalle">
             <MapaCamas camas={camas} seleccion={seleccion} onSeleccionar={setSeleccion} />
@@ -83,11 +92,14 @@ export default function App() {
             )}
           </div>
         )}
-        {pestana === 'Pronóstico' && <Pronostico camas={camas} />}
-        {pestana === 'Reservas' && <Reservas usuario={usuario} onCambio={recargar} />}
+        {pestana === 'Cuellos de botella' && <Cuellos />}
         {pestana === 'Alertas' && <Alertas alertas={alertas} />}
+        {pestana === 'Reservas' && <Reservas usuario={usuario} onCambio={recargar} />}
+        {pestana === 'Pronóstico' && <Pronostico camas={camas} />}
         {pestana === 'Indicadores' && <Indicadores />}
       </main>
+
+      <footer className="pie">Prototipo con pacientes ficticios y datos de demostración · Desarrollado por CODNOVA</footer>
     </div>
   )
 }

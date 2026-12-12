@@ -6,20 +6,31 @@ async function pedir(ruta, opciones = {}) {
     ...opciones,
   })
   const datos = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(datos.detail ? JSON.stringify(datos.detail) : `Error ${r.status}`)
+  if (!r.ok) throw new Error(typeof datos.detail === 'string' ? datos.detail : datos.detail ? JSON.stringify(datos.detail) : `Error ${r.status}`)
   return datos
 }
+
+const post = (ruta, cuerpo) => pedir(ruta, { method: 'POST', body: JSON.stringify(cuerpo) })
 
 export const api = {
   camas: () => pedir('/camas'),
   historial: (id) => pedir(`/camas/${id}/historial`),
-  cambiarEstado: (id, cuerpo) => pedir(`/camas/${id}/estado`, { method: 'POST', body: JSON.stringify(cuerpo) }),
-  ingresar: (id, cuerpo) => pedir(`/camas/${id}/ingreso`, { method: 'POST', body: JSON.stringify(cuerpo) }),
-  evolucion: (id, cuerpo) => pedir(`/pacientes/${id}/evolucion`, { method: 'POST', body: JSON.stringify(cuerpo) }),
+  cambiarEstado: (id, cuerpo) => post(`/camas/${id}/estado`, cuerpo),
+  ingresar: (id, cuerpo) => post(`/camas/${id}/ingreso`, cuerpo),
+  evolucion: (id, cuerpo) => post(`/pacientes/${id}/evolucion`, cuerpo),
+  prefactura: (id, cuerpo) => post(`/pacientes/${id}/prefactura`, cuerpo),
   pronostico: () => pedir('/pronostico'),
   reservas: () => pedir('/reservas'),
-  crearReserva: (cuerpo) => pedir('/reservas', { method: 'POST', body: JSON.stringify(cuerpo) }),
-  asignarReserva: (id, cuerpo) => pedir(`/reservas/${id}/asignar`, { method: 'POST', body: JSON.stringify(cuerpo) }),
+  crearReserva: (cuerpo) => post('/reservas', cuerpo),
+  asignarReserva: (id, cuerpo) => post(`/reservas/${id}/asignar`, cuerpo),
   alertas: () => pedir('/alertas'),
   indicadores: () => pedir('/indicadores'),
+  // Recorrido del paciente y captura automática
+  recorridos: (ruta) => pedir(`/recorridos${ruta ? `?ruta=${ruta}` : ''}`),
+  configRecorrido: () => pedir('/recorrido/config'),
+  lectura: (cuerpo) => post('/lecturas', cuerpo),
+  hl7: (mensaje) => pedir('/hl7/v2', { method: 'POST', body: mensaje, headers: { 'Content-Type': 'text/plain' } }),
+  simularLlegada: () => post('/simulador/llegada', {}),
+  simularSiguiente: (paciente_id) => post('/simulador/siguiente', paciente_id ? { paciente_id } : {}),
+  cuellos: () => pedir('/cuellos'),
 }

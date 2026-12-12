@@ -4,13 +4,17 @@ Antes de empezar: `DEMO_TIME_FACTOR=60` en `.env`, sistema corriendo y el tabler
 
 | Minuto | Quién habla | Qué se muestra |
 |---|---|---|
-| 0:00 | Integrante 1 | El problema: camas vacías que no se pueden usar. Ejemplo: alta a las 8:00, cama lista a las 16:30 |
-| 0:40 | Integrante 2 | **Mapa de camas**: 20 camas por colores. Clic en una cama ocupada: egreso probable y "a más tardar" de la IA |
-| 1:10 | Integrante 2 | Rol **Médico**: marcar "Alta probable 24–48 h" y ver cómo cambia la predicción |
-| 1:40 | Integrante 3 | Cama **H-315** en "Alta médica" con alerta roja: lleva más de 2 h sin facturar. Mostrar la pestaña **Alertas** (y el mensaje en Telegram si está configurado) |
-| 2:00 | Integrante 3 | Cambiar de rol y avanzar la cama: Facturación → Enfermería → Servicios generales → Mantenimiento. Mostrar la **trazabilidad** con hora y responsable |
-| 2:40 | Integrante 1 | **Reservas**: asignar cama a la cirugía CX-2026-0457. **Pronóstico**: balance de camas a 24 y 48 h |
-| 3:10 | Integrante 1 | **Simulación**: con 100 camas, bajar de 8,5 h a 5,5 h el tiempo de alta a cama lista recupera unas 58 horas-cama diarias (≈ 2,4 camas) y reduce la espera de cama (correr `simulation/simulacion_camas.py`) |
-| 3:40 | Integrante 2 | Cierre: integración por FHIR, código abierto, escalable a todo el servicio. Siguiente paso: piloto con datos reales |
+| 0:00 | Integrante 1 | El problema: la clínica no sabe en qué paso se pierde el tiempo. Ejemplo: alta a las 8:00, cama lista a las 16:30 |
+| 0:35 | Integrante 2 | **Recorrido del paciente**: cada paciente desde portería hasta la salida, con hora y fuente (RFID, BLE, HIS). Los dos primeros están fuera de tiempo |
+| 1:05 | Integrante 2 | **+ Llegada a portería** y **Siguiente lectura**: el recorrido avanza solo, sin que el personal registre nada. Enviar un mensaje HL7 v2 de ejemplo y mostrar la respuesta |
+| 1:40 | Integrante 3 | **Mapa de camas**: la cama H-315 tiene una alerta porque lleva más de 2 h sin facturar. Simular la siguiente lectura del paciente P-0015: la cama pasa sola a "Facturada" |
+| 2:10 | Integrante 3 | **Trabajo en paralelo**: en H-313, Facturación adelanta la cuenta; cuando el Médico da el alta, la cama no espera a facturación |
+| 2:40 | Integrante 1 | **Cuellos de botella**: tiempo promedio de cada paso frente a su máximo. En los datos de demostración, el cuello es la facturación de la cuenta |
+| 3:15 | Integrante 1 | **Complementos**: fecha probable de egreso (el médico confirma o ajusta), pronóstico a 24 y 48 h y reservas |
+| 3:40 | Integrante 2 | Cierre: se integra con el HIS por HL7 v2 y usa las antenas que la clínica ya tiene. Siguiente paso: piloto con una ruta real |
 
-Aclarar siempre ante el jurado: los pacientes y los datos del prototipo son ficticios, y los números de la simulación dependen de supuestos que se reemplazan con la línea base real en el piloto.
+Aclarar siempre ante el jurado:
+
+- Los pacientes y los datos del prototipo son ficticios.
+- Las antenas y el HIS se simulan; el prototipo no se ha conectado a equipos reales de la clínica.
+- El cuello de botella que se muestra sale de datos de demostración. El real se conoce con los registros de la clínica en el piloto.

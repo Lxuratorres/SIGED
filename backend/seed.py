@@ -1,4 +1,5 @@
-"""Carga datos de demostración: 20 camas de un piso de hospitalización con pacientes simulados.
+"""Carga datos de demostración: 20 camas de un piso de hospitalización, pacientes de cirugía
+ambulatoria en recorrido y un historial de egresos para calcular los cuellos de botella.
 
 Uso:  python seed.py          (borra y vuelve a crear la base de datos)
 Todos los pacientes son ficticios y se identifican solo con un código.
@@ -9,7 +10,9 @@ from datetime import datetime, timedelta
 from app import prediccion
 from app.config import DEMO_TIME_FACTOR
 from app.db import Base, SessionLocal, engine
-from app.models import Cama, EventoCama, Paciente, Reserva
+from app.models import Cama, EventoCama, EventoPaciente, Paciente, Reserva
+from app.recorrido import FUENTE_TIPICA, RUTAS, lector_de
+from app.servicios import MENSAJE_HL7
 from ml.datos_sinteticos import CODIGOS_EJEMPLO, grupo_desde_cie10
 
 random.seed(3)
@@ -41,15 +44,55 @@ def paciente_aleatorio(n: int, dias: float) -> Paciente:
 
 
 def agregar_historial(db, cama_id: int, inicio: datetime):
-    """Un egreso pasado completo, con los tiempos típicos de hoy (línea base de ~8 h del alta a cama lista)."""
+    """Un egreso pasado completo, con los tiempos típicos de hoy (línea base de ~8 h del alta a cama lista).
+    Los tiempos se guardan en la escala de la demostración (DEMO_TIME_FACTOR)."""
     pasos = [("OCUPADA", "ALTA_MEDICA", "medico", 0), ("ALTA_MEDICA", "FACTURADA", "facturacion", 3.5),
-             ("FACTURADA", "PACIENTE_SALIO", "enfermeria", 1.5), ("PACIENTE_SALIO", "LIMPIEZA", "servicios_generales", 2.0),
+             ("FACTURADA", "PACIENTE_SALIO", "enfermeria", 1.5), ("PACIENTE_SALIO", "LIMPIEZA", "servicios_generales", 1.5),
              ("LIMPIEZA", "ALISTAMIENTO", "servicios_generales", 1.0), ("ALISTAMIENTO", "DISPONIBLE", "mantenimiento", 0.5)]
     t = inicio
     for anterior, nuevo, rol, horas in pasos:
-        t = t + timedelta(hours=horas * random.uniform(0.7, 1.3))
+        t = t + timedelta(hours=horas * random.uniform(0.7, 1.3) / DEMO_TIME_FACTOR)
         db.add(EventoCama(cama_id=cama_id, estado_anterior=anterior, estado_nuevo=nuevo,
                           usuario="historico", rol=rol, fecha=t, nota="Egreso histórico (demostración)"))
+
+
+# Minutos típicos que el paciente pasa en cada punto antes de llegar al siguiente (línea base de ejemplo)
+BASE_RECORRIDO = {
+    "hospitalizacion": {"PORTERIA": 8, "ADMISION": 25, "HABITACION": 3 * 1440, "ALTA_MEDICA": 205, "FACTURACION": 85},
+    "cirugia_ambulatoria": {"PORTERIA": 9, "ADMISION": 42, "PREQUIRURGICO": 50, "QUIROFANO": 70,
+                            "RECUPERACION": 105, "ALTA_MEDICA": 80, "FACTURACION": 40},
+}
+
+
+def evento_paciente(paciente_id: int, punto: str, fecha: datetime) -> EventoPaciente:
+    fuente = FUENTE_TIPICA[punto]
+    lector = lector_de(punto) if fuente in ("rfid", "ble") else MENSAJE_HL7.get(punto)
+    return EventoPaciente(paciente_id=paciente_id, punto=punto, fuente=fuente, lector=lector, fecha=fecha)
+
+
+def paciente_simple(db, n: int, ruta: str) -> Paciente:
+    p = Paciente(codigo=f"P-{n:04d}", edad=random.randint(18, 85), diagnostico_cie10="K40.9",
+                 grupo_diagnostico="Digestivo", severidad=1, tipo_ingreso="programado",
+                 procedimiento_quirurgico=1, ruta=ruta)
+    db.add(p)
+    db.flush()
+    return p
+
+
+def recorrido(db, paciente: Paciente, hasta: str, fin: datetime, minutos_en_ultimo: float = 0):
+    """Crea los eventos del recorrido hasta el punto 'hasta', de modo que el último quede en 'fin'."""
+    puntos = RUTAS[paciente.ruta]
+    puntos = puntos[:puntos.index(hasta) + 1]
+    base = BASE_RECORRIDO[paciente.ruta]
+    t = fin - timedelta(minutes=minutos_en_ultimo / DEMO_TIME_FACTOR)
+    fechas = [t]
+    for punto in reversed(puntos[:-1]):
+        t = t - timedelta(minutes=base[punto] * random.uniform(0.75, 1.25) / DEMO_TIME_FACTOR)
+        fechas.append(t)
+    for punto, fecha in zip(puntos, reversed(fechas)):
+        db.add(evento_paciente(paciente.id, punto, fecha))
+    if hasta == "SALIDA":
+        paciente.egreso = fin
 
 
 def main():
@@ -69,10 +112,21 @@ def main():
                 db.add(p)
                 db.flush()
                 cama.paciente_id = p.id
+                # Recorrido del paciente hasta donde va: portería, admisión, cama y pasos del alta
+                db.add(evento_paciente(p.id, "PORTERIA", p.ingreso - timedelta(minutes=33 / DEMO_TIME_FACTOR)))
+                db.add(evento_paciente(p.id, "ADMISION", p.ingreso - timedelta(minutes=25 / DEMO_TIME_FACTOR)))
+                db.add(evento_paciente(p.id, "HABITACION", p.ingreso))
+                if estado == "ALTA_MEDICA":
+                    db.add(evento_paciente(p.id, "ALTA_MEDICA", cama.estado_desde))
+                elif estado == "FACTURADA":
+                    db.add(evento_paciente(p.id, "ALTA_MEDICA", cama.estado_desde - timedelta(hours=3.2 / DEMO_TIME_FACTOR)))
+                    db.add(evento_paciente(p.id, "FACTURACION", cama.estado_desde))
             db.add(cama)
             db.flush()
-            if i > len(PLAN) - 6:
-                agregar_historial(db, cama.id, ahora - timedelta(days=random.uniform(2, 6)))
+            # Dos egresos pasados por cama: con ellos se calculan los cuellos de botella
+            antes = (dias or 0) * 24
+            for horas_atras in (antes + 30, antes + 78):
+                agregar_historial(db, cama.id, ahora - timedelta(hours=horas_atras * random.uniform(0.9, 1.1) / DEMO_TIME_FACTOR))
             db.add(EventoCama(cama_id=cama.id, estado_anterior="DISPONIBLE", estado_nuevo=estado,
                               usuario="carga.inicial", rol="coordinacion", fecha=cama.estado_desde,
                               nota="Estado inicial de la demostración"))
@@ -87,8 +141,20 @@ def main():
             Reserva(tipo="remision", referencia="REF-ESE-0193", especialidad="Neumología",
                     fecha_requerida=ahora + timedelta(hours=20)),
         ])
+        # Pacientes de cirugía ambulatoria que están ahora en la clínica (uno lleva demasiado en admisión)
+        for punto, minutos in (("PORTERIA", 4), ("ADMISION", 55), ("PREQUIRURGICO", 20), ("RECUPERACION", 40)):
+            n += 1
+            recorrido(db, paciente_simple(db, n, "cirugia_ambulatoria"), punto, ahora, minutos)
+        activos = n
+        # Recorridos completos de días anteriores: línea base para los cuellos de botella
+        for ruta, cantidad in (("cirugia_ambulatoria", 10), ("hospitalizacion", 8)):
+            for _ in range(cantidad):
+                n += 1
+                fin = ahora - timedelta(hours=random.uniform(20, 120) / DEMO_TIME_FACTOR)
+                recorrido(db, paciente_simple(db, n, ruta), "SALIDA", fin)
         db.commit()
-    print(f"Datos de demostración cargados: {len(PLAN)} camas, {n} pacientes, 5 reservas")
+    print(f"Datos de demostración cargados: {len(PLAN)} camas, {activos} pacientes en la clínica, "
+          f"{n - activos} recorridos históricos y 5 reservas")
 
 
 if __name__ == "__main__":

@@ -2,13 +2,39 @@
 
 ```mermaid
 flowchart LR
-    HIS["HIS de la clínica<br/>(simulado con FHIR)"] -- "Encounter FHIR R4" --> API
-    Personal["Personal en celular o PC<br/>(PWA React)"] -- "un toque por estado" --> API
-    API["API SIGED<br/>FastAPI"] --> DB[("PostgreSQL<br/>camas, eventos,<br/>reservas, alertas")]
-    API --> IA["Modelo de estancia<br/>P50 / P80"]
+    HIS["HIS de la clínica<br/>(simulado)"] -- "mensajes HL7 v2<br/>ADT y DFT" --> API
+    Antenas["Antenas RFID y balizas BLE<br/>(simuladas)"] -- "lectura de la manilla" --> API
+    Personal["Personal en celular o PC<br/>(PWA React)"] -- "solo excepciones" --> API
+    API["API SIGED<br/>FastAPI"] --> DB[("PostgreSQL<br/>recorrido del paciente,<br/>camas, eventos, alertas")]
+    API -- "tiempo por paso vs. máximo" --> Cuellos["Cuellos de botella"]
     API -- "revisión de tiempos máximos" --> Alertas["Alertas<br/>Telegram + tablero"]
-    API --> Tablero["Tablero: mapa de camas,<br/>pronóstico 24/48 h,<br/>reservas, indicadores"]
+    API --> IA["Complemento:<br/>modelo de estancia P50 / P80"]
+    API --> Tablero["Tablero: recorrido, mapa de camas,<br/>cuellos de botella, alertas,<br/>reservas y pronóstico"]
 ```
+
+## Recorrido del paciente
+
+| Ruta | Puntos |
+|---|---|
+| Hospitalización | Portería → Admisión → Hospitalización → Alta médica → Facturación → Salida |
+| Cirugía ambulatoria | Portería → Admisión → Preparación prequirúrgica → Cirugía → Recuperación → Alta médica → Facturación → Salida |
+
+Cada punto queda con su hora y su fuente: antena RFID (portería y salida), baliza BLE (áreas internas) o mensaje del HIS.
+Cuando el punto corresponde a un paso de la cama (alta médica, facturación, salida), la cama cambia de estado sola.
+
+| Mensaje HL7 v2 | Punto que registra |
+|---|---|
+| ADT^A04 | Admisión |
+| ADT^A01 | Hospitalización (asigna la cama de PV1-3) |
+| ADT^A02 | Traslado: prequirúrgico, cirugía, recuperación u hospitalización, según PV1-3 |
+| ADT^A16 | Alta médica |
+| DFT^P03 | Facturación |
+| ADT^A03 | Salida |
+
+## Trabajo en paralelo
+
+Facturación puede adelantar la cuenta desde que la cama está en "Egreso probable". Si la cuenta queda lista antes del alta médica,
+la cama pasa directo de "Alta médica" a "Facturada" y no espera ese paso.
 
 ## Ciclo de vida de la cama
 
@@ -32,7 +58,7 @@ stateDiagram-v2
 
 Los tiempos máximos son de ejemplo. En el piloto se acuerdan con cada área.
 
-## Cómo funciona la predicción
+## Cómo funciona la predicción (complemento)
 
 1. Al ingresar el paciente, el modelo calcula la estancia total **P50** (lo más probable) y **P80** (a más tardar: 8 de cada 10 pacientes salen antes).
 2. Cada día se recalculan los días restantes según los días que ya lleva hospitalizado.
@@ -44,6 +70,8 @@ Los tiempos máximos son de ejemplo. En el piloto se acuerdan con cada área.
 | Hoy (prototipo) | Piloto en la clínica |
 |---|---|
 | Datos sintéticos | Datos históricos anonimizados de Medihelp |
-| HIS simulado con FHIR | Conector al HIS real (FHIR, HL7 v2 o vistas de solo lectura) |
+| HIS simulado (mensajes HL7 v2 de ejemplo) | Hosvital v2 por HL7 v2, o lectura de DB2 en AS400 en modo solo lectura |
+| Antenas y balizas simuladas | Antenas RFID y balizas BLE que la clínica ya tiene |
+| Tiempos máximos de ejemplo | Tiempos acordados con cada área |
 | Rol elegido en pantalla | Inicio de sesión con roles (JWT) |
-| SQLite o PostgreSQL local | Servidor de la clínica o nube con HTTPS |
+| SQLite o PostgreSQL local | Servidores Hyper-V de la clínica, con HTTPS |

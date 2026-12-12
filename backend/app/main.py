@@ -1,4 +1,4 @@
-"""API de SIGED – Sistema Inteligente de Gestión de camas hospitalarias.
+"""API de SIGED – Sistema Inteligente de Gestión de Camas.
 
 Documentación interactiva en http://localhost:8000/docs
 """
@@ -14,10 +14,13 @@ from sqlalchemy.orm import Session
 from . import servicios
 from .config import CORS_ORIGINS, SLA_CHECK_SECONDS
 from .db import Base, SessionLocal, engine, get_db
-from .esquemas import CambioEstado, Evolucion, Ingreso, NuevaReserva, Usuario
+from .esquemas import (CambioEstado, Evolucion, Ingreso, Lectura, NuevaReserva, Prefactura,
+                       SimularLlegada, SimularPaso, Usuario)
 from .estados import NOMBRES, SLA, TRANSICIONES, ROL_QUE_REGISTRA, TransicionInvalida
 from .fhir import router as fhir_router
+from .hl7v2 import router as hl7_router
 from .models import Alerta, Cama, EventoCama, Paciente, Reserva
+from .recorrido import LECTORES, NOMBRES_FUENTE, NOMBRES_RUTA, PUNTOS, RUTAS, SLA_PUNTO
 
 logging.basicConfig(level=logging.INFO)
 
@@ -38,10 +41,11 @@ async def ciclo_vida(app: FastAPI):
     tarea.cancel()
 
 
-app = FastAPI(title="SIGED API", version="0.1.0", lifespan=ciclo_vida,
-              description="Gestión predictiva de camas hospitalarias – prototipo para Clínica Medihelp")
+app = FastAPI(title="SIGED API", version="0.2.0", lifespan=ciclo_vida,
+              description="Trazabilidad del paciente y gestión de camas – prototipo para Clínica Medihelp")
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 app.include_router(fhir_router, prefix="/api")
+app.include_router(hl7_router, prefix="/api")
 
 
 def _cama(db: Session, cama_id: int) -> Cama:
@@ -67,6 +71,7 @@ def _cama_json(c: Cama) -> dict:
             "grupo_diagnostico": c.paciente.grupo_diagnostico,
             "severidad": c.paciente.severidad, "tipo_ingreso": c.paciente.tipo_ingreso,
             "prediccion": servicios.info_prediccion(c.paciente),
+            "prefactura": servicios.info_prefactura(c.paciente),
         },
         "reserva_id": c.reserva_id,
     }
@@ -178,3 +183,75 @@ def revisar(db: Session = Depends(get_db)):
 @app.get("/api/indicadores", tags=["Indicadores"])
 def indicadores(db: Session = Depends(get_db)):
     return servicios.indicadores(db)
+
+
+# ------------------------------------------------------------------ Recorrido del paciente
+
+def _paciente(db: Session, paciente_id: int) -> Paciente:
+    p = db.get(Paciente, paciente_id)
+    if not p:
+        raise HTTPException(404, "Paciente no encontrado")
+    return p
+
+
+@app.get("/api/recorrido/config", tags=["Recorrido del paciente"], summary="Rutas, puntos, lectores y tiempos máximos")
+def config_recorrido():
+    return {"puntos": PUNTOS, "rutas": RUTAS, "nombres_ruta": NOMBRES_RUTA, "fuentes": NOMBRES_FUENTE,
+            "lectores": {k: {"punto": p, "fuente": f} for k, (p, f) in LECTORES.items()}, "sla": SLA_PUNTO}
+
+
+@app.get("/api/recorridos", tags=["Recorrido del paciente"], summary="Pacientes en recorrido, de portería a la salida")
+def recorridos(ruta: str | None = None, db: Session = Depends(get_db)):
+    if ruta and ruta not in RUTAS:
+        raise HTTPException(400, f"Ruta desconocida: {ruta}")
+    return servicios.listar_recorridos(db, ruta)
+
+
+@app.get("/api/pacientes/{paciente_id}/recorrido", tags=["Recorrido del paciente"])
+def recorrido(paciente_id: int, db: Session = Depends(get_db)):
+    return servicios.recorrido_paciente(db, _paciente(db, paciente_id))
+
+
+@app.post("/api/lecturas", tags=["Recorrido del paciente"], summary="Lectura automática de una antena RFID o baliza BLE")
+def lectura(l: Lectura, db: Session = Depends(get_db)):
+    if l.lector not in LECTORES:
+        raise HTTPException(404, f"Lector desconocido: {l.lector}")
+    paciente = db.scalar(select(Paciente).where(Paciente.codigo == l.tag))
+    if not paciente:
+        raise HTTPException(404, f"La manilla {l.tag} no está asociada a un paciente")
+    punto, fuente = LECTORES[l.lector]
+    try:
+        servicios.registrar_punto(db, paciente, punto, fuente, l.lector)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return servicios.recorrido_paciente(db, paciente)
+
+
+@app.post("/api/simulador/llegada", tags=["Simulador"], summary="Simula la llegada de un paciente a portería")
+def simular_llegada(s: SimularLlegada, db: Session = Depends(get_db)):
+    return servicios.recorrido_paciente(db, servicios.simular_llegada(db, s.ruta))
+
+
+@app.post("/api/simulador/siguiente", tags=["Simulador"], summary="Simula la siguiente lectura automática de un paciente")
+def simular_siguiente(s: SimularPaso, db: Session = Depends(get_db)):
+    try:
+        paciente, _ = servicios.simular_siguiente(db, s.paciente_id)
+    except (ValueError, TransicionInvalida) as e:
+        raise HTTPException(409, str(e))
+    return servicios.recorrido_paciente(db, paciente)
+
+
+@app.post("/api/pacientes/{paciente_id}/prefactura", tags=["Pacientes"],
+          summary="Trabajo en paralelo: facturación adelanta la cuenta antes del alta")
+def prefactura(paciente_id: int, pf: Prefactura, db: Session = Depends(get_db)):
+    p = _paciente(db, paciente_id)
+    try:
+        servicios.prefactura(db, p, pf.accion, pf.usuario, pf.rol)
+    except TransicionInvalida as e:
+        raise HTTPException(409, str(e))
+    return servicios.info_prefactura(p)
+
+
+@app.get("/api/cuellos", tags=["Indicadores"], summary="Tiempo por paso frente a su máximo y cuello de botella")
+def cuellos(db: Session = Depends(get_db)):
+    return servicios.cuellos(db)

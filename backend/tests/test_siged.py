@@ -81,3 +81,72 @@ def test_fhir_encounter(cliente):
     r = cliente.post("/api/fhir/Encounter", json=enc)
     assert r.status_code == 200, r.text
     assert r.json()["cama"] == cama["codigo"]
+
+
+# ---------------------------------------------------------------- Recorrido, captura automática y cuellos
+
+def hl7(tipo: str, paciente: str, ubicacion: str = "", clase: str = "O") -> str:
+    return "\r".join([
+        f"MSH|^~\\&|HOSVITAL|MEDIHELP|SIGED|MEDIHELP|20261212080000||{tipo}|MSG0001|P|2.5",
+        f"PID|1||{paciente}^^^MEDIHELP",
+        f"PV1|1|{clase}|{ubicacion}",
+    ])
+
+
+def test_recorrido_de_cirugia_ambulatoria(cliente):
+    r = cliente.post("/api/simulador/llegada", json={}).json()
+    codigo = r["paciente"]["codigo"]
+    assert r["punto_actual"] == "Llegada a portería" and r["pasos"][0]["fuente"] == "rfid"
+    assert cliente.post("/api/hl7/v2", content=hl7("ADT^A04", codigo)).json()["punto"] == "ADMISION"
+    for lector in ("BLE-PREQX-01", "BLE-QX-02", "BLE-QX-02", "BLE-REC-01"):  # una lectura repetida no duplica
+        assert cliente.post("/api/lecturas", json={"tag": codigo, "lector": lector}).status_code == 200
+    # Una antena de hospitalización no hace parte de esta ruta
+    assert cliente.post("/api/lecturas", json={"tag": codigo, "lector": "BLE-HOSP-P3"}).status_code == 409
+    assert cliente.post("/api/hl7/v2", content=hl7("ADT^A16", codigo)).status_code == 200
+    assert cliente.post("/api/hl7/v2", content=hl7("DFT^P03", codigo)).status_code == 200
+    fin = cliente.post("/api/lecturas", json={"tag": codigo, "lector": "RFID-PORTERIA-02"}).json()
+    assert fin["terminado"] and all(p["estado"] == "hecho" for p in fin["pasos"])
+    assert [p["punto"] for p in fin["pasos"]][3] == "QUIROFANO"
+
+
+def test_el_his_y_las_antenas_mueven_la_cama(cliente):
+    cama = next(c for c in cliente.get("/api/camas").json() if c["estado"] == "OCUPADA")
+    codigo = cama["paciente"]["codigo"]
+    estado = lambda: next(c for c in cliente.get("/api/camas").json() if c["id"] == cama["id"])["estado"]
+    cliente.post("/api/hl7/v2", content=hl7("ADT^A16", codigo, clase="I"))
+    assert estado() == "ALTA_MEDICA"
+    cliente.post("/api/hl7/v2", content=hl7("DFT^P03", codigo, clase="I"))
+    assert estado() == "FACTURADA"
+    cliente.post("/api/lecturas", json={"tag": codigo, "lector": "RFID-PORTERIA-02"})
+    assert estado() == "PACIENTE_SALIO"
+    hist = cliente.get(f"/api/camas/{cama['id']}/historial").json()
+    assert hist[0]["rol"] == "sistema" and hist[0]["usuario"] == "auto.rfid"
+
+
+def test_mensaje_hl7_invalido(cliente):
+    assert cliente.post("/api/hl7/v2", content="esto no es HL7").status_code == 400
+    assert cliente.post("/api/hl7/v2", content=hl7("ADT^A16", "P-9999")).status_code == 404
+
+
+def test_trabajo_en_paralelo(cliente):
+    cama = next(c for c in cliente.get("/api/camas").json() if c["estado"] == "EGRESO_PROBABLE")
+    pid = cama["paciente"]["id"]
+    quien = {"usuario": "fact.gomez", "rol": "facturacion"}
+    assert cliente.post(f"/api/pacientes/{pid}/prefactura",
+                        json={"usuario": "enf", "rol": "enfermeria", "accion": "iniciar"}).status_code == 409
+    assert cliente.post(f"/api/pacientes/{pid}/prefactura", json={**quien, "accion": "lista"}).status_code == 409
+    assert cliente.post(f"/api/pacientes/{pid}/prefactura", json={**quien, "accion": "iniciar"}).status_code == 200
+    assert cliente.post(f"/api/pacientes/{pid}/prefactura", json={**quien, "accion": "lista"}).json()["lista"]
+    # Cuando el médico da el alta, la cuenta ya está lista: la cama no espera a facturación
+    r = cliente.post(f"/api/camas/{cama['id']}/estado",
+                     json={"usuario": "dr.ruiz", "rol": "medico", "estado_nuevo": "ALTA_MEDICA"})
+    assert r.status_code == 200 and r.json()["estado"] == "FACTURADA"
+
+
+def test_cuellos_de_botella(cliente):
+    d = cliente.get("/api/cuellos").json()
+    cuellos = [p for p in d["cama"]["pasos"] if p["cuello"]]
+    assert len(cuellos) == 1 and cuellos[0]["clave"] == "ALTA_MEDICA"  # en los datos de ejemplo: facturación
+    assert cuellos[0]["promedio_min"] > cuellos[0]["maximo_min"]
+    assert set(d["recorrido"]) == {"hospitalizacion", "cirugia_ambulatoria"}
+    assert all(p["casos"] > 0 for p in d["recorrido"]["cirugia_ambulatoria"]["pasos"])

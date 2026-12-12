@@ -40,7 +40,7 @@ def recibir_encounter(encounter: dict, db: Session = Depends(get_db)):
         "procedimiento_quirurgico": ext.get("procedimiento-quirurgico", {}).get("valueInteger", 0),
     }
     try:
-        p = servicios.admitir(db, cama, datos, usuario="integracion.his", rol="admisiones")
+        p = servicios.admitir(db, cama, datos, usuario="integracion.his", rol="admisiones", fuente="fhir")
     except TransicionInvalida as e:
         raise HTTPException(409, str(e))
     return {"paciente": p.codigo, "cama": cama.codigo, "prediccion": servicios.info_prediccion(p)}
