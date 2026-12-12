@@ -23,7 +23,7 @@ export default function Indicadores() {
       <div className="kpis">
         {kpis.map(([t, v]) => <div key={t} className="kpi"><strong>{v}</strong><span>{t}</span></div>)}
       </div>
-      <h3>Modelo de predicción de estancia</h3>
+      <h3>Complemento: modelo de predicción de estancia</h3>
       <table className="tabla">
         <tbody>
           <tr><td>Datos de entrenamiento</td><td>{d.modelo.fuente} ({d.modelo.registros_entrenamiento} registros)</td></tr>

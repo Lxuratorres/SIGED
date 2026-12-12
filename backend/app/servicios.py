@@ -1,4 +1,5 @@
-"""Lógica de negocio de SIGED: cambios de estado, admisión, SLA, pronóstico, reservas e indicadores."""
+"""Lógica de negocio de SIGED: recorrido del paciente, cambios de estado de la cama, tiempos máximos,
+cuellos de botella, trabajo en paralelo, pronóstico, reservas e indicadores."""
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
@@ -7,8 +8,10 @@ from sqlalchemy.orm import Session
 from . import prediccion
 from .alertas import enviar_telegram
 from .config import DEMO_TIME_FACTOR
-from .estados import NOMBRES, SLA, validar_transicion
-from .models import Alerta, Cama, EventoCama, Paciente, Reserva
+from .estados import NOMBRES, SLA, TRANSICIONES, TransicionInvalida, validar_transicion
+from .models import Alerta, Cama, EventoCama, EventoPaciente, Paciente, Reserva
+from .recorrido import (FUENTE_TIPICA, NOMBRES_FUENTE, NOMBRES_RUTA, PUNTOS, RUTAS, SLA_PUNTO,
+                        lector_de, siguiente_punto)
 
 ESTADOS_LIBERANDO = {"ALTA_MEDICA", "FACTURADA", "PACIENTE_SALIO", "LIMPIEZA", "ALISTAMIENTO"}
 
@@ -23,10 +26,32 @@ def _registrar(db: Session, cama: Cama, nuevo: str, usuario: str, rol: str, nota
     cama.estado_desde = datetime.now()
 
 
+# Pasos de la cama que también son puntos del recorrido del paciente
+PASO_A_PUNTO = {"ALTA_MEDICA": "ALTA_MEDICA", "FACTURADA": "FACTURACION", "PACIENTE_SALIO": "SALIDA"}
+# Punto del recorrido -> (estado al que pasa la cama, estados desde los que puede pasar sola)
+PUNTO_A_PASO = {
+    "ALTA_MEDICA": ("ALTA_MEDICA", {"OCUPADA", "EGRESO_PROBABLE"}),
+    "FACTURACION": ("FACTURADA", {"ALTA_MEDICA"}),
+    "SALIDA": ("PACIENTE_SALIO", {"FACTURADA"}),
+}
+MENSAJE_HL7 = {"ADMISION": "ADT^A04", "HABITACION": "ADT^A01", "ALTA_MEDICA": "ADT^A16", "FACTURACION": "DFT^P03"}
+
+
 def transicionar(db: Session, cama: Cama, nuevo: str, usuario: str, rol: str, nota: str | None = None) -> Cama:
+    """Cambio de estado hecho por una persona (se valida el rol)."""
     validar_transicion(cama.estado, nuevo, rol)
-    if nuevo == "PACIENTE_SALIO" and cama.paciente:
-        cama.paciente.egreso = datetime.now()
+    _aplicar(db, cama, nuevo, usuario, rol, nota, fuente="manual")
+    db.commit()
+    return cama
+
+
+def _aplicar(db: Session, cama: Cama, nuevo: str, usuario: str, rol: str, nota: str | None,
+             fuente: str, lector: str | None = None):
+    paciente = cama.paciente
+    if paciente and nuevo in PASO_A_PUNTO:
+        _evento_paciente(db, paciente, PASO_A_PUNTO[nuevo], fuente, lector)
+    if nuevo == "PACIENTE_SALIO" and paciente:
+        paciente.egreso = datetime.now()
         cama.paciente_id = None
     if nuevo == "DISPONIBLE" and cama.reserva_id:
         reserva = db.get(Reserva, cama.reserva_id)
@@ -34,11 +59,13 @@ def transicionar(db: Session, cama: Cama, nuevo: str, usuario: str, rol: str, no
             reserva.estado, reserva.cama_id = "pendiente", None
         cama.reserva_id = None
     _registrar(db, cama, nuevo, usuario, rol, nota)
-    db.commit()
-    return cama
+    # Trabajo en paralelo: si facturación ya dejó la cuenta lista, la cama no espera ese paso
+    if nuevo == "ALTA_MEDICA" and paciente and paciente.prefactura_lista:
+        _aplicar(db, cama, "FACTURADA", "auto.prefactura", "sistema",
+                 "Cuenta adelantada en paralelo: lista antes del alta médica", "manual")
 
 
-def admitir(db: Session, cama: Cama, datos: dict, usuario: str, rol: str) -> Paciente:
+def admitir(db: Session, cama: Cama, datos: dict, usuario: str, rol: str, fuente: str = "manual") -> Paciente:
     from ml.datos_sinteticos import grupo_desde_cie10
 
     grupo = grupo_desde_cie10(datos["diagnostico_cie10"])
@@ -57,6 +84,7 @@ def admitir(db: Session, cama: Cama, datos: dict, usuario: str, rol: str) -> Pac
         cama.reserva_id = None
     cama.paciente_id = paciente.id
     _registrar(db, cama, "OCUPADA", usuario, rol, f"Ingreso {paciente.codigo}")
+    _evento_paciente(db, paciente, "HABITACION", fuente)
     db.commit()
     return paciente
 
@@ -164,7 +192,7 @@ def indicadores(db: Session) -> dict:
                 inicio[e.cama_id] = e.fecha
             elif e.estado_nuevo == hasta and e.cama_id in inicio:
                 tiempos.append((e.fecha - inicio.pop(e.cama_id)).total_seconds() / 3600)
-        return round(sum(tiempos) / len(tiempos), 2) if tiempos else None
+        return round(sum(tiempos) / len(tiempos) * DEMO_TIME_FACTOR, 2) if tiempos else None
 
     ocupadas = sum(1 for c in camas if c.estado not in ("DISPONIBLE", "RESERVADA"))
     return {
@@ -177,3 +205,261 @@ def indicadores(db: Session) -> dict:
         "egresos_registrados": sum(1 for e in eventos if e.estado_nuevo == "PACIENTE_SALIO"),
         "modelo": prediccion.metricas(),
     }
+
+
+# ------------------------------------------------------------------ Recorrido del paciente
+
+def _evento_paciente(db: Session, paciente: Paciente, punto: str, fuente: str, lector: str | None = None,
+                     fecha: datetime | None = None, nota: str | None = None) -> EventoPaciente:
+    """Guarda un punto del recorrido. Una antena puede leer la misma manilla varias veces: no se duplica."""
+    ultimo = db.scalar(select(EventoPaciente).where(EventoPaciente.paciente_id == paciente.id)
+                       .order_by(EventoPaciente.fecha.desc(), EventoPaciente.id.desc()))
+    if ultimo and ultimo.punto == punto:
+        return ultimo
+    evento = EventoPaciente(paciente_id=paciente.id, punto=punto, fuente=fuente, lector=lector,
+                            fecha=fecha or datetime.now(), nota=nota)
+    db.add(evento)
+    db.flush()
+    return evento
+
+
+def cama_de(db: Session, paciente: Paciente) -> Cama | None:
+    return db.scalar(select(Cama).where(Cama.paciente_id == paciente.id))
+
+
+def registrar_punto(db: Session, paciente: Paciente, punto: str, fuente: str, lector: str | None = None,
+                    fecha: datetime | None = None) -> EventoPaciente:
+    """Registro automático (antena, baliza o mensaje del HIS). Si el punto corresponde a un paso de
+    la cama, la cama avanza sola: el personal solo interviene en las excepciones."""
+    if punto not in RUTAS[paciente.ruta]:
+        raise ValueError(f"'{PUNTOS.get(punto, punto)}' no hace parte de la ruta de {NOMBRES_RUTA[paciente.ruta]}")
+    evento = _evento_paciente(db, paciente, punto, fuente, lector, fecha)
+    cama = cama_de(db, paciente)
+    if cama and punto in PUNTO_A_PASO:
+        estado, desde = PUNTO_A_PASO[punto]
+        if cama.estado in desde:
+            _aplicar(db, cama, estado, f"auto.{fuente}", "sistema",
+                     f"Registro automático: {NOMBRES_FUENTE.get(fuente, fuente)}", fuente, lector)
+    elif punto == "SALIDA" and not cama:
+        paciente.egreso = evento.fecha
+    db.commit()
+    return evento
+
+
+def crear_paciente(db: Session, ruta: str, codigo: str | None = None, edad: int = 45, cie10: str = "K40.9",
+                   severidad: int = 1, tipo_ingreso: str = "programado", procedimiento: int = 1) -> Paciente:
+    """Paciente nuevo que todavía no tiene cama (por ejemplo, de cirugía ambulatoria)."""
+    from ml.datos_sinteticos import grupo_desde_cie10
+
+    if not codigo:
+        total = db.scalar(select(Paciente.id).order_by(Paciente.id.desc())) or 0
+        codigo = f"P-{total + 1:04d}"
+    paciente = Paciente(codigo=codigo, edad=edad, diagnostico_cie10=cie10, grupo_diagnostico=grupo_desde_cie10(cie10),
+                        severidad=severidad, tipo_ingreso=tipo_ingreso, procedimiento_quirurgico=procedimiento, ruta=ruta)
+    db.add(paciente)
+    db.flush()
+    return paciente
+
+
+def asignar_cama(db: Session, paciente: Paciente, cama: Cama, fuente: str, lector: str | None = None):
+    """El HIS informa que un paciente ya registrado ocupa una cama."""
+    if "OCUPADA" not in TRANSICIONES[cama.estado]:
+        raise TransicionInvalida(f"La cama {cama.codigo} no está libre ({NOMBRES[cama.estado]})")
+    if paciente.estancia_p50 is None:
+        paciente.estancia_p50, paciente.estancia_p80 = prediccion.predecir_total(
+            paciente.edad, paciente.grupo_diagnostico, paciente.severidad,
+            paciente.tipo_ingreso, paciente.procedimiento_quirurgico)
+        paciente.ingreso = datetime.now()
+    if cama.reserva_id:
+        reserva = db.get(Reserva, cama.reserva_id)
+        if reserva:
+            reserva.estado = "atendida"
+        cama.reserva_id = None
+    cama.paciente_id = paciente.id
+    _registrar(db, cama, "OCUPADA", f"auto.{fuente}", "sistema", f"Ingreso {paciente.codigo}")
+    _evento_paciente(db, paciente, "HABITACION", fuente, lector)
+    db.commit()
+
+
+def _minutos(desde: datetime, hasta: datetime) -> float:
+    return (hasta - desde).total_seconds() / 60 * DEMO_TIME_FACTOR
+
+
+def recorrido_paciente(db: Session, paciente: Paciente, eventos: list[EventoPaciente] | None = None) -> dict:
+    """Línea de tiempo del paciente: qué puntos ya pasó, dónde está y cuánto lleva ahí."""
+    if eventos is None:
+        eventos = list(db.scalars(select(EventoPaciente).where(EventoPaciente.paciente_id == paciente.id)
+                                  .order_by(EventoPaciente.fecha, EventoPaciente.id)))
+    ahora = datetime.now()
+    terminado = bool(eventos) and eventos[-1].punto == "SALIDA"
+    duracion, registro = {}, {}
+    for i, e in enumerate(eventos):
+        fin = eventos[i + 1].fecha if i + 1 < len(eventos) else (None if terminado else ahora)
+        if fin is None:
+            duracion[e.punto] = None
+        elif e.punto in SLA_PUNTO:      # esperas del proceso: en la escala de la demostración
+            duracion[e.punto] = round(_minutos(e.fecha, fin))
+        else:                           # estancia clínica (cirugía, hospitalización): tiempo real
+            duracion[e.punto] = round((fin - e.fecha).total_seconds() / 60)
+        registro[e.punto] = e
+    actual = None if terminado or not eventos else eventos[-1].punto
+    pasos = []
+    for punto in RUTAS[paciente.ruta]:
+        e, regla = registro.get(punto), SLA_PUNTO.get(punto)
+        minutos = duracion.get(punto)
+        pasos.append({
+            "punto": punto, "nombre": PUNTOS[punto],
+            "estado": "pendiente" if not e else ("actual" if punto == actual else "hecho"),
+            "fecha": e.fecha.isoformat(timespec="seconds") if e else None,
+            "fuente": e.fuente if e else None,
+            "fuente_nombre": NOMBRES_FUENTE.get(e.fuente, e.fuente) if e else None,
+            "lector": e.lector if e else None,
+            "minutos": minutos,
+            "maximo": regla["minutos"] if regla else None,
+            "fuera_de_tiempo": bool(regla and minutos is not None and minutos > regla["minutos"]),
+        })
+    paso_actual = next((p for p in pasos if p["estado"] == "actual"), None)
+    cama = cama_de(db, paciente)
+    return {
+        "paciente": {"id": paciente.id, "codigo": paciente.codigo, "ruta": paciente.ruta,
+                     "ruta_nombre": NOMBRES_RUTA[paciente.ruta], "cama": cama.codigo if cama else None},
+        "terminado": terminado,
+        "punto_actual": paso_actual["nombre"] if paso_actual else None,
+        "minutos_en_punto": paso_actual["minutos"] if paso_actual else None,
+        "maximo": paso_actual["maximo"] if paso_actual else None,
+        "fuera_de_tiempo": bool(paso_actual and paso_actual["fuera_de_tiempo"]),
+        "ultima_lectura": eventos[-1].fecha.isoformat(timespec="seconds") if eventos else None,
+        "pasos": pasos,
+    }
+
+
+def _eventos_por_paciente(db: Session) -> dict[int, list[EventoPaciente]]:
+    grupos: dict[int, list[EventoPaciente]] = {}
+    for e in db.scalars(select(EventoPaciente).order_by(EventoPaciente.fecha, EventoPaciente.id)):
+        grupos.setdefault(e.paciente_id, []).append(e)
+    return grupos
+
+
+def listar_recorridos(db: Session, ruta: str | None = None, terminados: int = 3) -> list[dict]:
+    """Pacientes en recorrido (primero los que están fuera de tiempo) y los últimos que salieron."""
+    activos, cerrados = [], []
+    for paciente_id, eventos in _eventos_por_paciente(db).items():
+        paciente = db.get(Paciente, paciente_id)
+        if ruta and paciente.ruta != ruta:
+            continue
+        r = recorrido_paciente(db, paciente, eventos)
+        (cerrados if r["terminado"] else activos).append(r)
+    activos.sort(key=lambda r: (not r["fuera_de_tiempo"], r["ultima_lectura"]))
+    cerrados.sort(key=lambda r: r["ultima_lectura"], reverse=True)
+    return activos + cerrados[:terminados]
+
+
+# ------------------------------------------------------------------ Simulador de captura automática
+
+def simular_llegada(db: Session, ruta: str = "cirugia_ambulatoria") -> Paciente:
+    """Simula que la antena de portería lee la manilla de un paciente nuevo."""
+    paciente = crear_paciente(db, ruta)
+    registrar_punto(db, paciente, "PORTERIA", "rfid", lector_de("PORTERIA"))
+    return paciente
+
+
+def simular_siguiente(db: Session, paciente_id: int | None = None) -> tuple[Paciente, EventoPaciente]:
+    """Simula la siguiente lectura (antena, baliza o mensaje del HIS) de un paciente en recorrido."""
+    grupos = _eventos_por_paciente(db)
+    if paciente_id is None:
+        pendientes = [(ev[-1].fecha, pid) for pid, ev in grupos.items()
+                      if siguiente_punto(db.get(Paciente, pid).ruta, ev[-1].punto)]
+        if not pendientes:
+            raise ValueError("No hay pacientes en recorrido. Simule una llegada a portería.")
+        paciente_id = min(pendientes)[1]
+    paciente = db.get(Paciente, paciente_id)
+    if not paciente or paciente_id not in grupos:
+        raise ValueError("Paciente sin recorrido registrado")
+    punto = siguiente_punto(paciente.ruta, grupos[paciente_id][-1].punto)
+    if not punto:
+        raise ValueError(f"El paciente {paciente.codigo} ya salió de la clínica")
+    fuente = FUENTE_TIPICA[punto]
+    lector = lector_de(punto) if fuente in ("rfid", "ble") else MENSAJE_HL7.get(punto)
+    return paciente, registrar_punto(db, paciente, punto, fuente, lector)
+
+
+# ------------------------------------------------------------------ Trabajo en paralelo
+
+def prefactura(db: Session, paciente: Paciente, accion: str, usuario: str, rol: str) -> Paciente:
+    """Facturación adelanta la cuenta con los datos disponibles mientras el médico prepara el alta."""
+    if rol != "facturacion":
+        raise TransicionInvalida("Solo Facturación puede adelantar la cuenta")
+    cama = cama_de(db, paciente)
+    if not cama or cama.estado not in ("EGRESO_PROBABLE", "ALTA_MEDICA"):
+        raise TransicionInvalida("La cuenta se adelanta cuando el paciente está en 'Egreso probable' o 'Alta médica'")
+    ahora = datetime.now()
+    if accion == "iniciar":
+        paciente.prefactura_inicio = paciente.prefactura_inicio or ahora
+    else:
+        if not paciente.prefactura_inicio:
+            raise TransicionInvalida("Primero se debe iniciar la prefactura")
+        paciente.prefactura_lista = ahora
+        if cama.estado == "ALTA_MEDICA":
+            _aplicar(db, cama, "FACTURADA", usuario, rol, "Cuenta adelantada en paralelo", "manual")
+    db.commit()
+    return paciente
+
+
+def info_prefactura(p: Paciente) -> dict:
+    return {"inicio": p.prefactura_inicio.isoformat(timespec="minutes") if p.prefactura_inicio else None,
+            "lista": p.prefactura_lista.isoformat(timespec="minutes") if p.prefactura_lista else None}
+
+
+# ------------------------------------------------------------------ Cuellos de botella
+
+PASOS_CAMA = {  # lo que está pendiente mientras la cama permanece en cada estado
+    "ALTA_MEDICA": "Facturación de la cuenta",
+    "FACTURADA": "Salida del paciente",
+    "PACIENTE_SALIO": "Inicio de limpieza",
+    "LIMPIEZA": "Limpieza y desinfección",
+    "ALISTAMIENTO": "Alistamiento y mantenimiento",
+}
+
+
+def _resumen(orden: list[str], nombres: dict, reglas: dict, tiempos: dict[str, list[float]]) -> list[dict]:
+    pasos = []
+    for clave in orden:
+        datos, regla = tiempos.get(clave, []), reglas[clave]
+        promedio = sum(datos) / len(datos) if datos else None
+        pasos.append({
+            "clave": clave, "nombre": nombres[clave], "responsable": regla["responsable"],
+            "maximo_min": regla["minutos"], "casos": len(datos),
+            "promedio_min": round(promedio) if promedio is not None else None,
+            "fuera_de_tiempo_pct": round(100 * sum(1 for d in datos if d > regla["minutos"]) / len(datos)) if datos else None,
+            "exceso_min": round(promedio - regla["minutos"]) if promedio is not None else None,
+            "cuello": False,
+        })
+    con_datos = [p for p in pasos if p["exceso_min"] is not None]
+    if con_datos:
+        peor = max(con_datos, key=lambda p: p["exceso_min"])
+        peor["cuello"] = peor["exceso_min"] > 0
+    return pasos
+
+
+def cuellos(db: Session) -> dict:
+    """Tiempo promedio de cada paso frente a su tiempo máximo. El cuello de botella es el paso
+    que más se pasa, en promedio, de su tiempo máximo."""
+    por_estado: dict[str, list[float]] = {}
+    anterior = None
+    for e in db.scalars(select(EventoCama).order_by(EventoCama.cama_id, EventoCama.fecha, EventoCama.id)):
+        if anterior is not None and anterior.cama_id == e.cama_id and anterior.estado_nuevo in SLA:
+            por_estado.setdefault(anterior.estado_nuevo, []).append(_minutos(anterior.fecha, e.fecha))
+        anterior = e
+    cama = _resumen(list(PASOS_CAMA), PASOS_CAMA, SLA, por_estado)
+    total = sum(p["promedio_min"] for p in cama if p["promedio_min"] is not None)
+
+    por_ruta: dict[str, dict[str, list[float]]] = {r: {} for r in RUTAS}
+    for paciente_id, eventos in _eventos_por_paciente(db).items():
+        ruta = db.get(Paciente, paciente_id).ruta
+        for a, b in zip(eventos, eventos[1:]):
+            if a.punto in SLA_PUNTO:
+                por_ruta[ruta].setdefault(a.punto, []).append(_minutos(a.fecha, b.fecha))
+    recorrido = {r: {"nombre": NOMBRES_RUTA[r],
+                     "pasos": _resumen([p for p in RUTAS[r] if p in SLA_PUNTO], PUNTOS, SLA_PUNTO, por_ruta[r])}
+                 for r in RUTAS}
+    return {"cama": {"pasos": cama, "total_min": total}, "recorrido": recorrido}

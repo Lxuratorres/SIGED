@@ -12,7 +12,7 @@ def ahora() -> datetime:
 
 
 class Paciente(Base):
-    """Paciente hospitalizado. Solo se guarda un código anónimo, nunca el nombre."""
+    """Paciente (hospitalizado o de cirugía ambulatoria). Solo se guarda un código anónimo, nunca el nombre."""
     __tablename__ = "pacientes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -32,6 +32,12 @@ class Paciente(Base):
     # Lo que registra el médico en la evolución diaria
     evolucion: Mapped[str] = mapped_column(String(30), default="sin_registro")
     fecha_egreso_medico: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    # Ruta que sigue el paciente dentro de la clínica (ver recorrido.py)
+    ruta: Mapped[str] = mapped_column(String(30), default="hospitalizacion")
+    # Trabajo en paralelo: facturación adelanta la cuenta antes del alta médica
+    prefactura_inicio: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    prefactura_lista: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Cama(Base):
@@ -58,6 +64,19 @@ class EventoCama(Base):
     estado_nuevo: Mapped[str] = mapped_column(String(30))
     usuario: Mapped[str] = mapped_column(String(60))
     rol: Mapped[str] = mapped_column(String(30))
+    nota: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fecha: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+
+
+class EventoPaciente(Base):
+    """Trazabilidad del paciente: cada punto del recorrido, con hora y fuente del registro."""
+    __tablename__ = "eventos_paciente"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paciente_id: Mapped[int] = mapped_column(ForeignKey("pacientes.id"))
+    punto: Mapped[str] = mapped_column(String(30))        # ej. PORTERIA, QUIROFANO
+    fuente: Mapped[str] = mapped_column(String(20))       # rfid, ble, hl7, manual
+    lector: Mapped[str | None] = mapped_column(String(60), nullable=True)  # antena o mensaje que lo generó
     nota: Mapped[str | None] = mapped_column(Text, nullable=True)
     fecha: Mapped[datetime] = mapped_column(DateTime, default=ahora)
 

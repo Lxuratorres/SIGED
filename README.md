@@ -1,13 +1,16 @@
-# SIGED – Sistema Inteligente de Gestión de camas hospitalarias
+# SIGED – Sistema Inteligente de Gestión de Camas
 
 Prototipo funcional para el reto **"Optimización de la capacidad instalada hospitalaria"** de Clínica Medihelp (RETOTECHCUEE).
 
-SIGED ataca dos frentes:
+Después de la reunión de validación con la clínica, SIGED se enfoca en esto:
 
-1. **Predecir** cuándo se liberará cada cama (IA que estima la estancia de cada paciente en rango: probable y "a más tardar").
-2. **Acelerar** lo que pasa entre el alta médica y la cama lista (facturación, salida, limpieza, desinfección, alistamiento y mantenimiento), con trazabilidad y alertas por tiempos máximos.
+1. **Trazabilidad del paciente** desde que llega a portería hasta que sale, en cirugía ambulatoria y en hospitalización.
+2. **Registro automático**: los puntos del recorrido llegan desde antenas RFID/BLE y desde el HIS (mensajes HL7 v2). El personal solo interviene en las excepciones.
+3. **Cuellos de botella**: tiempo promedio de cada paso frente a su tiempo máximo, para saber dónde se pierde el tiempo.
+4. **Trabajo en paralelo**: facturación adelanta la cuenta mientras se prepara el alta.
+5. **Predicción de la fecha de egreso** como complemento para planear (la clínica indicó que no es obligatoria).
 
-> Todos los pacientes del prototipo son **ficticios**. El modelo se entrena con **datos sintéticos** y está listo para reentrenarse con datos reales (dataset público SPARCS o datos anonimizados de la clínica).
+> Todos los pacientes del prototipo son **ficticios**. Las antenas y el HIS se **simulan**: el prototipo no se ha conectado a equipos reales de la clínica. Los tiempos máximos, los nombres de los lectores y los historiales son datos de demostración.
 
 ---
 
@@ -15,21 +18,25 @@ SIGED ataca dos frentes:
 
 | Módulo | Dónde está | Qué hace |
 |---|---|---|
+| Recorrido del paciente | `backend/app/recorrido.py`, `models.py` (`EventoPaciente`) | Rutas, puntos, lectores y tiempos máximos; cada punto queda con hora y fuente |
+| Captura automática | `POST /api/lecturas`, `backend/app/hl7v2.py` | Lecturas de antenas RFID/BLE y mensajes HL7 v2 (ADT A01/A02/A03/A04/A16, DFT P03) |
+| Simulador | `POST /api/simulador/llegada`, `/api/simulador/siguiente` | Genera las lecturas que en el piloto envían las antenas y el HIS |
 | Ciclo de vida de la cama | `backend/app/estados.py` | 9 estados, quién registra cada uno y tiempos máximos (SLA) |
-| Trazabilidad | `backend/app/models.py` (`EventoCama`) | Cada cambio queda con hora, usuario y rol |
+| Cama automática | `backend/app/servicios.py` (`registrar_punto`) | El alta, la facturación y la salida del paciente mueven la cama sin que nadie pulse un botón |
+| Cuellos de botella | `GET /api/cuellos` | Promedio por paso frente a su máximo, en el ciclo de la cama y en cada ruta |
+| Trabajo en paralelo | `POST /api/pacientes/{id}/prefactura` | Si la cuenta está lista antes del alta, la cama pasa directo a "Facturada" |
 | Alertas | `backend/app/servicios.py`, `alertas.py` | Revisión automática de tiempos máximos + aviso por Telegram |
-| IA de estancia | `backend/ml/` | Modelos P50 (probable) y P80 (a más tardar), reentrenables |
-| Actualización diaria | `POST /api/pacientes/{id}/evolucion` | El médico marca estable / alta probable 24–48 h / complicado |
+| Predicción de estancia (complemento) | `backend/ml/` | Modelos P50 (probable) y P80 (a más tardar), reentrenables |
 | Pronóstico 24 y 48 h | `GET /api/pronostico` | Camas que se liberan vs. cirugías, traslados de UCI y remisiones |
 | Reservas tipo hotel | `/api/reservas` | Reserva y asignación de camas |
-| Integración HIS | `backend/app/fhir.py` | Recibe hospitalizaciones en formato HL7 FHIR R4 (`Encounter`) |
-| Tablero | `frontend/` | Mapa de camas, pronóstico, reservas, alertas e indicadores |
+| Integración FHIR | `backend/app/fhir.py` | Alternativa: recibe hospitalizaciones en formato HL7 FHIR R4 (`Encounter`) |
+| Tablero | `frontend/` | Recorrido, mapa de camas, cuellos de botella, alertas, reservas, pronóstico e indicadores |
 | Simulación del impacto | `simulation/simulacion_camas.py` | Cuánto baja la espera de cama al reducir los tiempos de rotación |
-| Pruebas | `backend/tests/` | 6 pruebas automáticas (pytest) |
+| Pruebas | `backend/tests/` | 11 pruebas automáticas (pytest) |
 
 ## Tecnologías
 
-Python 3.12 · FastAPI · SQLAlchemy · PostgreSQL (o SQLite en local) · scikit-learn · SimPy · React 18 + Vite · Docker Compose · Telegram Bot API
+Python 3.12 · FastAPI · SQLAlchemy · PostgreSQL (o SQLite en local) · HL7 v2 · scikit-learn · SimPy · React 18 + Vite · Docker Compose · Telegram Bot API
 
 ---
 
@@ -91,15 +98,32 @@ python simulation/simulacion_camas.py
 
 ## Cómo usar la demostración
 
-1. Arriba a la derecha se elige el **rol** (médico, facturación, servicios generales…). Cada rol solo puede registrar sus propios pasos.
-2. En **Mapa de camas**, hacer clic en una cama muestra al paciente, la predicción de la IA y el botón del siguiente paso.
-3. La cama **H-315** arranca en "Alta médica" con más de 2 horas: ya tiene una **alerta** para Facturación.
-4. Para que las alertas aparezcan rápido en la demo, en `.env` poner `DEMO_TIME_FACTOR=60` (cada minuto de tiempo máximo dura 1 segundo).
-5. En **Pronóstico** se ve el balance de camas a 24 y 48 h contra la demanda reservada.
+1. **Recorrido del paciente** (pantalla inicial): cada paciente aparece con su línea de tiempo, la hora de cada punto y la fuente del registro (RFID, BLE o HIS). Los que superan el tiempo máximo salen primero y en rojo.
+2. Con **+ Llegada a portería** entra un paciente nuevo de cirugía ambulatoria. Con **Siguiente lectura** (o **Simulación automática**) avanza el recorrido como si lo hicieran las antenas y el HIS.
+3. En **Probar las entradas automáticas** se puede enviar a mano una lectura de antena o un mensaje HL7 v2 y ver la respuesta (ACK).
+4. En **Mapa de camas**, la cama **H-315** arranca en "Alta médica" con más de 2 horas: ya tiene una **alerta** para Facturación. Si se simula la siguiente lectura de ese paciente (P-0015), la cama avanza sola.
+5. **Trabajo en paralelo**: en una cama en "Egreso probable" (H-313 o H-314), con el rol Facturación, pulsar *Iniciar prefactura* y *Cuenta lista*. Luego, con el rol Médico, registrar *Alta médica*: la cama pasa directo a "Facturada".
+6. En **Cuellos de botella** se ve qué paso se pasa más de su tiempo máximo. En los datos de demostración es la facturación de la cuenta.
+7. Arriba a la derecha se elige el **rol**. Los botones del mapa de camas quedan para las excepciones; cada rol solo puede registrar sus propios pasos.
+8. Para que las alertas aparezcan rápido en la demo, en `.env` poner `DEMO_TIME_FACTOR=60` (cada minuto de tiempo máximo dura 1 segundo).
 
 El guion completo para presentar al jurado está en [`docs/guion-demo.md`](docs/guion-demo.md).
 
-## Reentrenar la IA con datos reales
+## Enviar un mensaje HL7 v2 desde la terminal
+
+```bash
+curl -X POST http://localhost:8000/api/hl7/v2 -H "Content-Type: text/plain" --data-binary $'MSH|^~\\&|HOSVITAL|MEDIHELP|SIGED|MEDIHELP|20261212080000||ADT^A16|MSG0001|P|2.5\rPID|1||P-0001^^^MEDIHELP\rPV1|1|I|'
+```
+
+Ese mensaje (egreso pendiente) registra el alta médica del paciente P-0001 y pone su cama en "Alta médica". En Windows, ejecute el comando en Git Bash o use el panel **Probar las entradas automáticas** del tablero.
+
+## Del prototipo al piloto: qué falta comprobar con la clínica
+
+- Que Hosvital v2 pueda enviar los mensajes HL7 v2 de admisión, traslado y egreso, o que se pueda leer la base DB2 del AS400 en modo solo lectura.
+- Que las antenas RFID y las balizas BLE cubran portería, cirugía y hospitalización, y qué manilla llevaría el paciente.
+- Los tiempos máximos reales de cada paso, acordados con cada área.
+
+## Reentrenar el modelo de predicción con datos reales
 
 ```bash
 cd backend

@@ -47,7 +47,7 @@ export default function MapaCamas({ camas, seleccion, onSeleccionar }) {
                 <span className="dato">
                   {c.paciente.codigo}
                   {['OCUPADA', 'EGRESO_PROBABLE'].includes(c.estado)
-                    ? ` · egreso ${fechaCorta(c.paciente.prediccion.egreso_probable)}`
+                    ? ` · egreso prob. ${fechaCorta(c.paciente.prediccion.egreso_probable)}`
                     : ' · alta en trámite'}
                 </span>
               )}

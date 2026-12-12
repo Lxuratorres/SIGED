@@ -36,3 +36,21 @@ class NuevaReserva(BaseModel):
     referencia: str = Field(examples=["CX-2026-0457"])
     especialidad: str = ""
     fecha_requerida: datetime
+
+
+class Lectura(BaseModel):
+    """Lectura automática de una antena RFID o BLE: qué manilla pasó por qué lector."""
+    tag: str = Field(examples=["P-0015"], description="Código de la manilla del paciente")
+    lector: str = Field(examples=["RFID-PORTERIA-01"])
+
+
+class Prefactura(Usuario):
+    accion: Literal["iniciar", "lista"]
+
+
+class SimularPaso(BaseModel):
+    paciente_id: int | None = None
+
+
+class SimularLlegada(BaseModel):
+    ruta: Literal["cirugia_ambulatoria"] = "cirugia_ambulatoria"
