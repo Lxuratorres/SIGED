@@ -7,7 +7,7 @@ flowchart LR
     Personal["Personal en celular o PC<br/>(PWA React)"] -- "solo excepciones" --> API
     API["API SIGED<br/>FastAPI"] --> DB[("PostgreSQL<br/>recorrido del paciente,<br/>camas, eventos, alertas")]
     API -- "tiempo por paso vs. máximo" --> Cuellos["Cuellos de botella"]
-    API -- "revisión de tiempos máximos" --> Alertas["Alertas<br/>Telegram + tablero"]
+    API -- "revisión de tiempos máximos" --> Alertas["Notificaciones de SIGED<br/>campana + avisos en el dispositivo"]
     API --> IA["Complemento:<br/>modelo de estancia P50 / P80"]
     API --> Tablero["Tablero: recorrido, mapa de camas,<br/>cuellos de botella, alertas,<br/>reservas y pronóstico"]
 ```

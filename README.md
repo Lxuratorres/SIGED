@@ -25,7 +25,7 @@ Después de la reunión de validación con la clínica, SIGED se enfoca en esto:
 | Cama automática | `backend/app/servicios.py` (`registrar_punto`) | El alta, la facturación y la salida del paciente mueven la cama sin que nadie pulse un botón |
 | Cuellos de botella | `GET /api/cuellos` | Promedio por paso frente a su máximo, en el ciclo de la cama y en cada ruta |
 | Trabajo en paralelo | `POST /api/pacientes/{id}/prefactura` | Si la cuenta está lista antes del alta, la cama pasa directo a "Facturada" |
-| Alertas | `backend/app/servicios.py`, `alertas.py` | Revisión automática de tiempos máximos + aviso por Telegram |
+| Alertas | `backend/app/servicios.py`, `frontend/src/components/Notificaciones.jsx` | Revisión automática de tiempos máximos + centro de notificaciones propio (campana, avisos en el dispositivo y escalamiento a Coordinación) |
 | Predicción de estancia (complemento) | `backend/ml/` | Modelos P50 (probable) y P80 (a más tardar), reentrenables |
 | Pronóstico 24 y 48 h | `GET /api/pronostico` | Camas que se liberan vs. cirugías, traslados de UCI y remisiones |
 | Reservas tipo hotel | `/api/reservas` | Reserva y asignación de camas |
@@ -36,7 +36,7 @@ Después de la reunión de validación con la clínica, SIGED se enfoca en esto:
 
 ## Tecnologías
 
-Python 3.12 · FastAPI · SQLAlchemy · PostgreSQL (o SQLite en local) · HL7 v2 · scikit-learn · SimPy · React 18 + Vite · Docker Compose · Telegram Bot API
+Python 3.12 · FastAPI · SQLAlchemy · PostgreSQL (o SQLite en local) · HL7 v2 · scikit-learn · SimPy · React 18 + Vite · Docker Compose
 
 ---
 
@@ -133,13 +133,16 @@ python ml/entrenar.py --csv ruta/a/datos_clinica.csv        # datos anonimizados
 
 Formato SIGED: `edad, grupo_diagnostico, severidad, tipo_ingreso, procedimiento_quirurgico, estancia_dias`
 
-## Alertas por Telegram (opcional)
+## Notificaciones
 
-1. Crear un bot con **@BotFather** en Telegram y copiar el token en `TELEGRAM_BOT_TOKEN` del archivo `.env`.
-2. Escribirle al bot desde la cuenta que recibirá las alertas y obtener el `chat_id` en `https://api.telegram.org/bot<TOKEN>/getUpdates`.
-3. Poner ese número en la variable del rol, por ejemplo `TELEGRAM_CHAT_FACTURACION`.
+SIGED tiene su propio sistema de notificaciones, sin aplicaciones externas:
 
-Sin token, las alertas igual aparecen en el tablero.
+1. **Campana en la cabecera:** cada área ve solo las alertas que le corresponden (por ejemplo, Facturación ve las cuentas pendientes).
+2. **Avisos en el dispositivo:** desde la campana, "Activar avisos en este dispositivo" muestra la alerta en el celular o computador. Los avisos nunca llevan datos del paciente, solo la cama y la tarea.
+3. **Trazabilidad:** al tocar una alerta queda registrado quién la vio y cuándo.
+4. **Escalamiento:** si una alerta sigue abierta después de `ESCALAMIENTO_MINUTOS` (30 por defecto), también le llega a Coordinación de hospitalización.
+
+Los avisos del dispositivo funcionan mientras SIGED está abierto (en una pestaña o instalado como aplicación). Para recibirlos con la aplicación cerrada, en el piloto se agregan notificaciones push, que necesitan HTTPS y salida a internet desde el servidor.
 
 ## Seguridad y datos
 

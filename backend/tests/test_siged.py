@@ -150,3 +150,23 @@ def test_cuellos_de_botella(cliente):
     assert cuellos[0]["promedio_min"] > cuellos[0]["maximo_min"]
     assert set(d["recorrido"]) == {"hospitalizacion", "cirugia_ambulatoria"}
     assert all(p["casos"] > 0 for p in d["recorrido"]["cirugia_ambulatoria"]["pasos"])
+
+
+def test_notificaciones_por_rol_y_vista(cliente):
+    from datetime import datetime, timedelta
+    from app.db import SessionLocal
+    from app.models import Alerta, Cama
+    from app import servicios
+    with SessionLocal() as db:
+        cama = db.query(Cama).first()
+        alerta = Alerta(cama_id=cama.id, estado="LIMPIEZA", rol_responsable="servicios_generales",
+                        mensaje="SIGED - prueba", creada=datetime.now() - timedelta(days=1))
+        db.add(alerta); db.commit(); aid = alerta.id
+        servicios.escalar_alertas(db); db.commit()
+    propias = cliente.get("/api/notificaciones?rol=servicios_generales").json()
+    assert any(n["id"] == aid for n in propias)
+    assert all(n["id"] != aid for n in cliente.get("/api/notificaciones?rol=facturacion").json())
+    # sin atender por más del tiempo de escalamiento: también le llega a Coordinación
+    assert any(n["id"] == aid and n["escalada"] for n in cliente.get("/api/notificaciones?rol=coordinacion").json())
+    r = cliente.post(f"/api/alertas/{aid}/vista", json={"usuario": "prueba", "rol": "servicios_generales"})
+    assert r.status_code == 200 and r.json()["vista_por"] == "prueba"

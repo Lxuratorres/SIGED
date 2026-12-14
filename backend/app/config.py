@@ -3,16 +3,9 @@ import os
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./siged.db")
 
-# Bot de Telegram (opcional). Si no hay token, las alertas solo quedan en el tablero.
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
-# Un chat por rol responsable. Ej: TELEGRAM_CHAT_FACTURACION=123456789
-TELEGRAM_CHATS = {
-    "facturacion": os.getenv("TELEGRAM_CHAT_FACTURACION", ""),
-    "enfermeria": os.getenv("TELEGRAM_CHAT_ENFERMERIA", ""),
-    "servicios_generales": os.getenv("TELEGRAM_CHAT_SERVICIOS_GENERALES", ""),
-    "mantenimiento": os.getenv("TELEGRAM_CHAT_MANTENIMIENTO", ""),
-    "coordinacion": os.getenv("TELEGRAM_CHAT_COORDINACION", ""),
-}
+# Notificaciones propias de SIGED: si una alerta no se atiende en estos minutos,
+# también se avisa a Coordinación de hospitalización (escalamiento).
+ESCALAMIENTO_MINUTOS = int(os.getenv("ESCALAMIENTO_MINUTOS", "30"))
 
 # Factor de tiempo para la demo: 1 = tiempo real. 60 = cada minuto de SLA dura 1 segundo.
 DEMO_TIME_FACTOR = float(os.getenv("DEMO_TIME_FACTOR", "1"))
