@@ -3,7 +3,7 @@
   "short_name": "SIGED",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4f6f8",
-  "theme_color": "#0d7377",
+  "background_color": "#eef1fa",
+  "theme_color": "#1c2b5e",
   "lang": "es"
 }

@@ -6,8 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import prediccion
-from .alertas import enviar_telegram
-from .config import DEMO_TIME_FACTOR
+from .config import DEMO_TIME_FACTOR, ESCALAMIENTO_MINUTOS
 from .estados import NOMBRES, SLA, TRANSICIONES, TransicionInvalida, validar_transicion
 from .models import Alerta, Cama, EventoCama, EventoPaciente, Paciente, Reserva
 from .recorrido import (FUENTE_TIPICA, NOMBRES_FUENTE, NOMBRES_RUTA, PUNTOS, RUTAS, SLA_PUNTO,
@@ -127,9 +126,24 @@ def revisar_sla(db: Session) -> list[Alerta]:
         alerta = Alerta(cama_id=cama.id, estado=cama.estado, rol_responsable=regla["responsable"], mensaje=msg)
         db.add(alerta)
         nuevas.append(alerta)
-        enviar_telegram(regla["responsable"], msg)
+    escalar_alertas(db)
     db.commit()
     return nuevas
+
+
+def escalar_alertas(db: Session) -> None:
+    """Si una alerta sigue abierta después del tiempo de escalamiento, se avisa también a Coordinación."""
+    ahora = datetime.now()
+    for a in db.scalars(select(Alerta).where(Alerta.resuelta.is_(None), Alerta.escalada.is_(None))):
+        if (ahora - a.creada).total_seconds() / 60 * DEMO_TIME_FACTOR > ESCALAMIENTO_MINUTOS:
+            a.escalada = ahora
+
+
+def marcar_vista(db: Session, alerta: Alerta, usuario: str) -> Alerta:
+    if alerta.vista is None:
+        alerta.vista, alerta.vista_por = datetime.now(), usuario
+        db.commit()
+    return alerta
 
 
 def pronostico(db: Session, horas: int) -> dict:

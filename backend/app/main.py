@@ -163,16 +163,39 @@ def asignar(reserva_id: int, u: Usuario, db: Session = Depends(get_db)):
     return {"reserva": reserva.id, "cama": db.get(Cama, reserva.cama_id).codigo}
 
 
+def _alerta_json(db: Session, a: Alerta) -> dict:
+    return {"id": a.id, "cama": db.get(Cama, a.cama_id).codigo, "estado": NOMBRES[a.estado],
+            "responsable": a.rol_responsable, "mensaje": a.mensaje,
+            "creada": a.creada.isoformat(timespec="minutes"),
+            "resuelta": a.resuelta.isoformat(timespec="minutes") if a.resuelta else None,
+            "vista": a.vista.isoformat(timespec="minutes") if a.vista else None,
+            "vista_por": a.vista_por,
+            "escalada": a.escalada is not None}
+
+
 @app.get("/api/alertas", tags=["Alertas"])
 def listar_alertas(abiertas: bool = True, db: Session = Depends(get_db)):
     q = select(Alerta).order_by(Alerta.creada.desc())
     if abiertas:
         q = q.where(Alerta.resuelta.is_(None))
-    return [{"id": a.id, "cama": db.get(Cama, a.cama_id).codigo, "estado": NOMBRES[a.estado],
-             "responsable": a.rol_responsable, "mensaje": a.mensaje,
-             "creada": a.creada.isoformat(timespec="minutes"),
-             "resuelta": a.resuelta.isoformat(timespec="minutes") if a.resuelta else None}
-            for a in db.scalars(q)]
+    return [_alerta_json(db, a) for a in db.scalars(q)]
+
+
+@app.get("/api/notificaciones", tags=["Alertas"], summary="Notificaciones abiertas para un rol")
+def notificaciones(rol: str, db: Session = Depends(get_db)):
+    """Cada área recibe solo sus alertas. Coordinación recibe además las que nadie atendió a tiempo."""
+    q = select(Alerta).where(Alerta.resuelta.is_(None)).order_by(Alerta.creada.desc())
+    alertas = [a for a in db.scalars(q)
+               if a.rol_responsable == rol or (rol == "coordinacion" and a.escalada is not None)]
+    return [_alerta_json(db, a) for a in alertas]
+
+
+@app.post("/api/alertas/{alerta_id}/vista", tags=["Alertas"], summary="Registrar que el responsable vio la alerta")
+def alerta_vista(alerta_id: int, u: Usuario, db: Session = Depends(get_db)):
+    alerta = db.get(Alerta, alerta_id)
+    if not alerta:
+        raise HTTPException(404, "Alerta no encontrada")
+    return _alerta_json(db, servicios.marcar_vista(db, alerta, u.usuario))
 
 
 @app.post("/api/alertas/revisar", tags=["Alertas"], summary="Forzar revisión de tiempos máximos")

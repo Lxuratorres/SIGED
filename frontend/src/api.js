@@ -24,6 +24,8 @@ export const api = {
   crearReserva: (cuerpo) => post('/reservas', cuerpo),
   asignarReserva: (id, cuerpo) => post(`/reservas/${id}/asignar`, cuerpo),
   alertas: () => pedir('/alertas'),
+  notificaciones: (rol) => pedir(`/notificaciones?rol=${rol}`),
+  alertaVista: (id, usuario) => post(`/alertas/${id}/vista`, usuario),
   indicadores: () => pedir('/indicadores'),
   // Recorrido del paciente y captura automática
   recorridos: (ruta) => pedir(`/recorridos${ruta ? `?ruta=${ruta}` : ''}`),

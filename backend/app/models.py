@@ -91,6 +91,10 @@ class Alerta(Base):
     mensaje: Mapped[str] = mapped_column(Text)
     creada: Mapped[datetime] = mapped_column(DateTime, default=ahora)
     resuelta: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Trazabilidad de la notificación: quién la vio y cuándo, y si se escaló a Coordinación
+    vista: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    vista_por: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    escalada: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Reserva(Base):
