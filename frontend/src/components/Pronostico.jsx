@@ -18,6 +18,7 @@ export default function Pronostico({ camas }) {
           const cirugias = d.demanda_por_tipo?.cirugia || 0
           const uci = d.demanda_por_tipo?.uci || 0
           const remisiones = d.demanda_por_tipo?.remision || 0
+          const urgencias = d.demanda_por_tipo?.urgencias || 0
           return (
             <div key={d.horas} className={`tarjeta ${d.balance < 0 ? 'negativa' : 'positiva'}`}>
               <h3>Próximas {d.horas} horas</h3>
@@ -28,6 +29,7 @@ export default function Pronostico({ camas }) {
                   <tr><td>Cirugías programadas</td><td>ocuparán {cirugias}</td></tr>
                   <tr><td>Traslados desde UCI</td><td>ocuparán {uci}</td></tr>
                   <tr><td>Remisiones</td><td>ocuparán {remisiones}</td></tr>
+                  {urgencias > 0 && <tr><td>Ingresos desde Urgencias</td><td>ocuparán {urgencias}</td></tr>}
                   <tr className="total">
                     <td>Balance neto</td>
                     <td>{d.balance > 0 ? `+${d.balance}` : d.balance}</td>

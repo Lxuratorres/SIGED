@@ -170,3 +170,36 @@ def test_notificaciones_por_rol_y_vista(cliente):
     assert any(n["id"] == aid and n["escalada"] for n in cliente.get("/api/notificaciones?rol=coordinacion").json())
     r = cliente.post(f"/api/alertas/{aid}/vista", json={"usuario": "prueba", "rol": "servicios_generales"})
     assert r.status_code == 200 and r.json()["vista_por"] == "prueba"
+
+
+def test_reserva_con_paciente_medico_y_cama_elegida(cliente):
+    cat = cliente.get("/api/reservas/catalogos").json()
+    assert "quirofano_cama" in cat["recursos"] and cat["medicos"]
+    r = cliente.post("/api/reservas", json={
+        "tipo": "cirugia", "recurso": "quirofano_cama", "paciente_nombre": "Paciente Prueba",
+        "paciente_documento": "CC 123456", "medico": cat["medicos"][0]["nombre"],
+        "especialidad": cat["medicos"][0]["especialidad"], "fecha_requerida": "2026-12-20T07:00"})
+    assert r.status_code == 200 and r.json()["referencia"].startswith("CX-2026-")
+    reserva = next(x for x in cliente.get("/api/reservas").json() if x["id"] == r.json()["id"])
+    assert reserva["recurso_nombre"] == "Quirófano + cama" and reserva["medico"]
+    ocupada = next(c for c in cliente.get("/api/camas").json() if c["estado"] == "OCUPADA")
+    assert cliente.post(f"/api/reservas/{reserva['id']}/asignar",
+                        json={"usuario": "coord", "rol": "coordinacion", "cama_id": ocupada["id"]}).status_code == 409
+    camas = cliente.get("/api/camas").json()
+    libre = next((c for c in camas if c["estado"] == "DISPONIBLE"), None)
+    if libre is None:  # las pruebas anteriores ya usaron las camas libres: se termina un alistamiento
+        libre = next(c for c in camas if c["estado"] == "ALISTAMIENTO")
+        assert cliente.post(f"/api/camas/{libre['id']}/estado", json={
+            "usuario": "mant", "rol": "mantenimiento", "estado_nuevo": "DISPONIBLE"}).status_code == 200
+    asignada = cliente.post(f"/api/reservas/{reserva['id']}/asignar",
+                            json={"usuario": "coord", "rol": "coordinacion", "cama_id": libre["id"]})
+    assert asignada.status_code == 200 and asignada.json()["cama"] == libre["codigo"]
+
+
+def test_tablero_cuellos(cliente):
+    resumen = cliente.get("/api/cuellos").json()["resumen"]
+    assert len(resumen["top"]) <= 3
+    assert all(p["semaforo"] in ("verde", "amarillo", "rojo") for p in resumen["top"])
+    excesos = [p["exceso_min"] for p in resumen["top"]]
+    assert excesos == sorted(excesos, reverse=True)
+    assert isinstance(resumen["minutos_perdidos_hoy"], int) and resumen["minutos_perdidos_hoy"] >= 0

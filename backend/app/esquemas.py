@@ -31,11 +31,22 @@ class Evolucion(BaseModel):
     fecha_egreso_medico: datetime | None = None
 
 
+TipoReserva = Literal["cirugia", "uci", "remision", "urgencias"]
+
+
 class NuevaReserva(BaseModel):
-    tipo: Literal["cirugia", "uci", "remision"]
-    referencia: str = Field(examples=["CX-2026-0457"])
+    tipo: TipoReserva
+    recurso: Literal["cama", "quirofano_cama"] = "cama"
+    paciente_nombre: str = Field(min_length=3, examples=["María González"])
+    paciente_documento: str = Field(min_length=3, examples=["CC 1047482231"])
+    medico: str = Field(min_length=3, examples=["Dra. Elena Restrepo"])
     especialidad: str = ""
     fecha_requerida: datetime
+    referencia: str = Field("", description="Número de la solicitud; si va vacío, SIGED lo genera")
+
+
+class AsignarReserva(Usuario):
+    cama_id: int | None = Field(None, description="Cama elegida; si va vacío, se asigna la primera disponible")
 
 
 class Lectura(BaseModel):

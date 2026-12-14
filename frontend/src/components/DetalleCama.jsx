@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { ROLES } from '../App.jsx'
 import { fechaCorta, textoSla } from './MapaCamas.jsx'
+import { duracionDias } from '../tiempo.js'
 
 const INGRESO_VACIO = { edad: 60, diagnostico_cie10: 'J18.9', severidad: 2, tipo_ingreso: 'urgencias', procedimiento_quirurgico: 0 }
 
@@ -70,8 +71,8 @@ export default function DetalleCama({ cama, usuario, onCambio, onCerrar }) {
               </div>
               {p.prediccion.dias_transcurridos != null && (
                 <div>
-                  <span>Días hospitalizado</span>
-                  <strong>{p.prediccion.dias_transcurridos}</strong>
+                  <span>Tiempo hospitalizado</span>
+                  <strong>{duracionDias(p.prediccion.dias_transcurridos)}</strong>
                 </div>
               )}
             </div>

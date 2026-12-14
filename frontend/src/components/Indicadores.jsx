@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
+import { duracionDias, duracionHoras } from '../tiempo.js'
 
 export default function Indicadores() {
   const [d, setD] = useState(null)
@@ -13,8 +14,8 @@ export default function Indicadores() {
 
   const kpis = [
     ['Ocupación', `${d.ocupacion_pct}%`],
-    ['Horas de alta médica a cama disponible', d.horas_alta_a_disponible ?? '—'],
-    ['Horas de salida del paciente a cama disponible', d.horas_salida_a_disponible ?? '—'],
+    ['De alta médica a cama disponible (promedio)', duracionHoras(d.horas_alta_a_disponible) || '—'],
+    ['De salida del paciente a cama disponible (promedio)', duracionHoras(d.horas_salida_a_disponible) || '—'],
     ['Alertas abiertas', d.alertas_abiertas],
     ['Egresos registrados', d.egresos_registrados],
   ]
@@ -27,7 +28,7 @@ export default function Indicadores() {
       <table className="tabla">
         <tbody>
           <tr><td>Datos de entrenamiento</td><td>{d.modelo.fuente} ({d.modelo.registros_entrenamiento} registros)</td></tr>
-          <tr><td>Error promedio de la estancia probable</td><td>{d.modelo.error_medio_dias_p50} días</td></tr>
+          <tr><td>Error promedio de la estancia probable</td><td>{duracionDias(d.modelo.error_medio_dias_p50)}</td></tr>
           <tr><td>Pacientes que salen antes del "a más tardar"</td><td>{Math.round(d.modelo.cobertura_p80 * 100)}% (meta: 80%)</td></tr>
         </tbody>
       </table>
