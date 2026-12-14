@@ -12,11 +12,16 @@ def ahora() -> datetime:
 
 
 class Paciente(Base):
-    """Paciente (hospitalizado o de cirugía ambulatoria). Solo se guarda un código anónimo, nunca el nombre."""
+    """Paciente (hospitalizado o de cirugía ambulatoria).
+    En el prototipo se usan nombres y sexo ficticios solo para la demostración.
+    En el piloto real no se guardan nombres ni documentos (solo código anónimo).
+    """
     __tablename__ = "pacientes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     codigo: Mapped[str] = mapped_column(String(20), unique=True)  # ej. P-0001
+    nombre: Mapped[str] = mapped_column(String(80), default="")   # ficticio (solo demo)
+    sexo: Mapped[str] = mapped_column(String(1), default="M")     # M / F (solo demo)
     edad: Mapped[int] = mapped_column(Integer)
     diagnostico_cie10: Mapped[str] = mapped_column(String(10))
     grupo_diagnostico: Mapped[str] = mapped_column(String(40))

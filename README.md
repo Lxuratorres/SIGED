@@ -73,6 +73,8 @@ python seed.py
 uvicorn app.main:app --reload
 ```
 
+Si ya tenía una base de datos de una versión anterior, vuelva a correr `python seed.py` antes de iniciar: la tabla de pacientes tiene campos nuevos (nombre y sexo de demostración).
+
 **Terminal 2 – frontend**
 ```bash
 cd frontend
@@ -146,7 +148,8 @@ Los avisos del dispositivo funcionan mientras SIGED está abierto (en una pesta�
 
 ## Seguridad y datos
 
-- No se guardan nombres ni documentos: cada paciente se identifica con un código (`P-0001`).
+- En el piloto no se guardan nombres ni documentos: cada paciente se identifica con un código (`P-0001`).
+- En este prototipo los pacientes tienen nombre, edad y sexo **ficticios**, solo para que la demostración se entienda mejor. Esos datos se generan en `backend/app/nombres_demo.py` y no se usan en el piloto.
 - Cada acción queda auditada (usuario, rol, fecha).
 - Los secretos van en `.env`, que no se sube al repositorio.
 - Pendiente para el piloto: inicio de sesión con roles (JWT) y cifrado HTTPS, conforme a la Ley 1581 de 2012.

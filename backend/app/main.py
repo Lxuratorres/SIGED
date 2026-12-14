@@ -66,10 +66,15 @@ def _cama_json(c: Cama) -> dict:
         "siguientes": [{"estado": e, "nombre": NOMBRES[e], "roles": ROL_QUE_REGISTRA[e]}
                        for e in TRANSICIONES[c.estado]],
         "paciente": None if not c.paciente else {
-            "id": c.paciente.id, "codigo": c.paciente.codigo, "edad": c.paciente.edad,
+            "id": c.paciente.id,
+            "codigo": c.paciente.codigo,
+            "nombre": c.paciente.nombre or "",
+            "sexo": c.paciente.sexo or "",
+            "edad": c.paciente.edad,
             "diagnostico_cie10": c.paciente.diagnostico_cie10,
             "grupo_diagnostico": c.paciente.grupo_diagnostico,
-            "severidad": c.paciente.severidad, "tipo_ingreso": c.paciente.tipo_ingreso,
+            "severidad": c.paciente.severidad,
+            "tipo_ingreso": c.paciente.tipo_ingreso,
             "prediccion": servicios.info_prediccion(c.paciente),
             "prefactura": servicios.info_prefactura(c.paciente),
         },
