@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 from . import servicios
 from .config import CORS_ORIGINS, SLA_CHECK_SECONDS
 from .db import Base, SessionLocal, engine, get_db
-from .esquemas import (CambioEstado, Evolucion, Ingreso, Lectura, NuevaReserva, Prefactura,
+from .catalogos import MEDICOS, PREFIJO_RESERVA, RECURSOS, TIPOS_RESERVA
+from .esquemas import (AsignarReserva, CambioEstado, Evolucion, Ingreso, Lectura, NuevaReserva, Prefactura,
                        SimularLlegada, SimularPaso, Usuario)
 from .estados import NOMBRES, SLA, TRANSICIONES, ROL_QUE_REGISTRA, TransicionInvalida
 from .fhir import router as fhir_router
@@ -143,26 +144,38 @@ def pronostico(db: Session = Depends(get_db)):
 @app.get("/api/reservas", tags=["Reservas"])
 def listar_reservas(db: Session = Depends(get_db)):
     reservas = db.scalars(select(Reserva).order_by(Reserva.fecha_requerida))
-    return [{"id": r.id, "tipo": r.tipo, "referencia": r.referencia, "especialidad": r.especialidad,
+    return [{"id": r.id, "tipo": r.tipo, "tipo_nombre": TIPOS_RESERVA.get(r.tipo, r.tipo),
+             "referencia": r.referencia, "recurso": r.recurso, "recurso_nombre": RECURSOS.get(r.recurso, r.recurso),
+             "paciente_nombre": r.paciente_nombre, "paciente_documento": r.paciente_documento,
+             "medico": r.medico, "especialidad": r.especialidad,
              "fecha_requerida": r.fecha_requerida.isoformat(timespec="minutes"), "estado": r.estado,
              "cama": db.get(Cama, r.cama_id).codigo if r.cama_id else None} for r in reservas]
 
 
+@app.get("/api/reservas/catalogos", tags=["Reservas"], summary="Tipos de reserva, qué se reserva y médicos")
+def catalogos_reservas():
+    return {"tipos": TIPOS_RESERVA, "recursos": RECURSOS, "medicos": MEDICOS}
+
+
 @app.post("/api/reservas", tags=["Reservas"])
 def crear_reserva(r: NuevaReserva, db: Session = Depends(get_db)):
-    reserva = Reserva(**r.model_dump())
+    datos = r.model_dump()
+    if not datos["referencia"].strip():
+        total = db.scalar(select(Reserva.id).order_by(Reserva.id.desc())) or 0
+        datos["referencia"] = f"{PREFIJO_RESERVA[r.tipo]}-{r.fecha_requerida.year}-{total + 1:04d}"
+    reserva = Reserva(**datos)
     db.add(reserva)
     db.commit()
-    return {"id": reserva.id}
+    return {"id": reserva.id, "referencia": reserva.referencia}
 
 
 @app.post("/api/reservas/{reserva_id}/asignar", tags=["Reservas"], summary="Asignar una cama disponible")
-def asignar(reserva_id: int, u: Usuario, db: Session = Depends(get_db)):
+def asignar(reserva_id: int, u: AsignarReserva, db: Session = Depends(get_db)):
     reserva = db.get(Reserva, reserva_id)
     if not reserva or reserva.estado != "pendiente":
         raise HTTPException(404, "Reserva no encontrada o ya asignada")
     try:
-        servicios.asignar_reserva(db, reserva, u.usuario, u.rol)
+        servicios.asignar_reserva(db, reserva, u.usuario, u.rol, u.cama_id)
     except (ValueError, TransicionInvalida) as e:
         raise HTTPException(409, str(e))
     return {"reserva": reserva.id, "cama": db.get(Cama, reserva.cama_id).codigo}

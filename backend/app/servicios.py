@@ -178,22 +178,27 @@ def pronostico(db: Session, horas: int) -> dict:
         "disponibles_ahora": disponibles_hoy,
         "liberaciones_esperadas": round(esperadas, 1),
         "demanda_reservada": len(demanda),
-        "demanda_por_tipo": {t: sum(1 for r in demanda if r.tipo == t) for t in ("cirugia", "uci", "remision")},
+        "demanda_por_tipo": {t: sum(1 for r in demanda if r.tipo == t) for t in ("cirugia", "uci", "remision", "urgencias")},
         "balance": round(oferta - len(demanda), 1),
         "camas_probables": sorted(detalle, key=lambda d: -d["probabilidad"]),
     }
 
 
-def asignar_reserva(db: Session, reserva: Reserva, usuario: str, rol: str) -> Reserva:
-    """Asigna la primera cama disponible y la deja en estado Reservada."""
-    cama = db.scalar(select(Cama).where(Cama.estado == "DISPONIBLE").order_by(Cama.codigo))
+def asignar_reserva(db: Session, reserva: Reserva, usuario: str, rol: str, cama_id: int | None = None) -> Reserva:
+    """Asigna la cama elegida (o la primera disponible) y la deja en estado Reservada."""
+    if cama_id is not None:
+        cama = db.get(Cama, cama_id)
+        if not cama or cama.estado != "DISPONIBLE":
+            raise ValueError("Esa cama ya no está disponible. Elija otra.")
+    else:
+        cama = db.scalar(select(Cama).where(Cama.estado == "DISPONIBLE").order_by(Cama.codigo))
     if not cama:
         raise ValueError("No hay camas disponibles. Revise el pronóstico de liberación.")
     validar_transicion(cama.estado, "RESERVADA", rol)
     cama.reserva_id = reserva.id
     reserva.cama_id = cama.id
     reserva.estado = "asignada"
-    _registrar(db, cama, "RESERVADA", usuario, rol, f"Reserva {reserva.tipo} {reserva.referencia}")
+    _registrar(db, cama, "RESERVADA", usuario, rol, f"Reserva {reserva.referencia}")
     db.commit()
     return reserva
 
@@ -462,6 +467,7 @@ def _resumen(orden: list[str], nombres: dict, reglas: dict, tiempos: dict[str, l
             "maximo_min": regla["minutos"], "casos": len(datos),
             "promedio_min": round(promedio) if promedio is not None else None,
             "fuera_de_tiempo_pct": round(100 * sum(1 for d in datos if d > regla["minutos"]) / len(datos)) if datos else None,
+            "casos_fuera": sum(1 for d in datos if d > regla["minutos"]),
             "exceso_min": round(promedio - regla["minutos"]) if promedio is not None else None,
             "cuello": False,
         })
@@ -493,4 +499,48 @@ def cuellos(db: Session) -> dict:
     recorrido = {r: {"nombre": NOMBRES_RUTA[r],
                      "pasos": _resumen([p for p in RUTAS[r] if p in SLA_PUNTO], PUNTOS, SLA_PUNTO, por_ruta[r])}
                  for r in RUTAS}
-    return {"cama": {"pasos": cama, "total_min": total}, "recorrido": recorrido}
+    grupos = [("De alta médica a cama disponible", "camas", cama)]
+    # En hospitalización, la espera en alta médica y facturación es el mismo retraso que ya mide la cama:
+    # no se cuenta dos veces en el resumen.
+    repetidos = {"hospitalizacion": {"ALTA_MEDICA", "FACTURACION"}}
+    grupos += [(f"Recorrido · {r['nombre']}", "pacientes",
+                [p for p in r["pasos"] if p["clave"] not in repetidos.get(k, set())]) for k, r in recorrido.items()]
+    return {"cama": {"pasos": cama, "total_min": total}, "recorrido": recorrido,
+            "resumen": _resumen_cuellos(db, grupos)}
+
+
+def _semaforo(promedio: float, maximo: float) -> str:
+    """Verde: dentro del máximo. Amarillo: hasta 50 % por encima. Rojo: más del 50 % por encima."""
+    if promedio <= maximo:
+        return "verde"
+    return "amarillo" if promedio <= maximo * 1.5 else "rojo"
+
+
+def _resumen_cuellos(db: Session, grupos: list[tuple[str, str, list[dict]]]) -> dict:
+    """Lo que se ve primero en el tablero: los 3 pasos que más se pasan de su máximo
+    y el tiempo de cama que se está perdiendo hoy por retrasos."""
+    candidatos = []
+    for grupo, unidad, pasos in grupos:
+        for p in pasos:
+            if p["exceso_min"] is not None and p["exceso_min"] > 0:
+                candidatos.append({**p, "grupo": grupo, "unidad": unidad,
+                                   "semaforo": _semaforo(p["promedio_min"], p["maximo_min"])})
+    top = sorted(candidatos, key=lambda p: -p["exceso_min"])[:3]
+
+    # Tiempo de cama perdido hoy: lo que cada paso de la cama se pasó de su máximo desde la medianoche,
+    # más lo que llevan pasadas las camas que hoy siguen retrasadas.
+    ahora = datetime.now()
+    hoy = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
+    perdido, anterior = 0.0, None
+    for e in db.scalars(select(EventoCama).order_by(EventoCama.cama_id, EventoCama.fecha, EventoCama.id)):
+        if (anterior is not None and anterior.cama_id == e.cama_id and anterior.estado_nuevo in SLA
+                and e.fecha >= hoy):
+            perdido += max(0.0, _minutos(anterior.fecha, e.fecha) - SLA[anterior.estado_nuevo]["minutos"])
+        anterior = e
+    retrasadas = []
+    for c in db.scalars(select(Cama).where(Cama.estado.in_(list(SLA)))):
+        exceso = minutos_en_estado(c, ahora) - SLA[c.estado]["minutos"]
+        if exceso > 0:
+            perdido += exceso
+            retrasadas.append(c.codigo)
+    return {"top": top, "minutos_perdidos_hoy": round(perdido), "camas_retrasadas_ahora": sorted(retrasadas)}

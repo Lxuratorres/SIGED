@@ -103,7 +103,7 @@ export default function App() {
         )}
         {pestana === 'Cuellos de botella' && <Cuellos />}
         {pestana === 'Alertas' && <Alertas alertas={alertas} />}
-        {pestana === 'Reservas' && <Reservas usuario={usuario} onCambio={recargar} />}
+        {pestana === 'Reservas' && <Reservas usuario={usuario} camas={camas} onCambio={recargar} />}
         {pestana === 'Pronóstico' && <Pronostico camas={camas} />}
         {pestana === 'Indicadores' && <Indicadores />}
       </main>

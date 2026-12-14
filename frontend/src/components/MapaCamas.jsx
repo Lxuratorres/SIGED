@@ -1,3 +1,5 @@
+import { duracion } from '../tiempo.js'
+
 export const COLORES = {
   OCUPADA: 'ocupada',
   EGRESO_PROBABLE: 'egreso',
@@ -24,15 +26,8 @@ export function fechaCorta(iso) {
   return new Date(iso).toLocaleString('es-CO', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-/** Formato legible de tiempo: "7 min" o "2 h 15 min" */
-export function duracionCorta(min) {
-  if (min == null) return ''
-  const m = Math.round(min)
-  if (m < 60) return `${m} min`
-  const h = Math.floor(m / 60)
-  const r = m % 60
-  return r ? `${h} h ${r} min` : `${h} h`
-}
+/** Formato legible de tiempo: "7 min" o "2 h 15 min" (sin decimales) */
+export const duracionCorta = duracion
 
 /** Texto humano del SLA: "lleva 7 min (máx. 2 h)" */
 export function textoSla(minutos, slaMinutos) {

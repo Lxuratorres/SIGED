@@ -11,6 +11,7 @@ from app import prediccion
 from app.config import DEMO_TIME_FACTOR
 from app.db import Base, SessionLocal, engine
 from app.models import Cama, EventoCama, EventoPaciente, Paciente, Reserva
+from app.catalogos import MEDICOS
 from app.nombres_demo import nombre_ficticio, sexo_para
 from app.recorrido import FUENTE_TIPICA, RUTAS, lector_de
 from app.servicios import MENSAJE_HL7
@@ -94,6 +95,29 @@ def evento_paciente(paciente_id: int, punto: str, fecha: datetime) -> EventoPaci
     return EventoPaciente(paciente_id=paciente_id, punto=punto, fuente=fuente, lector=lector, fecha=fecha)
 
 
+# Egreso de hoy: los pasos que la cama ya recorrió hoy hasta llegar a su estado actual.
+# Con ellos el tablero de cuellos de botella calcula el tiempo de cama perdido hoy.
+ORDEN_EGRESO = ["OCUPADA", "ALTA_MEDICA", "FACTURADA", "PACIENTE_SALIO", "LIMPIEZA", "ALISTAMIENTO", "DISPONIBLE"]
+HORAS_HOY = {"ALTA_MEDICA": 3.2, "FACTURADA": 1.3, "PACIENTE_SALIO": 0.9, "LIMPIEZA": 1.1, "ALISTAMIENTO": 0.6}
+ROL_PASO = {"ALTA_MEDICA": "medico", "FACTURADA": "facturacion", "PACIENTE_SALIO": "enfermeria",
+            "LIMPIEZA": "servicios_generales", "ALISTAMIENTO": "servicios_generales", "DISPONIBLE": "mantenimiento"}
+
+
+def egreso_de_hoy(db, cama_id: int, estado: str, hasta: datetime):
+    k = ORDEN_EGRESO.index(estado)
+    fecha = hasta
+    eventos = []
+    for j in range(k, 0, -1):
+        nuevo = ORDEN_EGRESO[j]
+        eventos.append(EventoCama(cama_id=cama_id, estado_anterior=ORDEN_EGRESO[j - 1], estado_nuevo=nuevo,
+                                  usuario=f"demo.{ROL_PASO[nuevo]}", rol=ROL_PASO[nuevo], fecha=fecha,
+                                  nota="Egreso de hoy (demostración)"))
+        anterior = ORDEN_EGRESO[j - 1]
+        if anterior in HORAS_HOY:
+            fecha = fecha - timedelta(hours=HORAS_HOY[anterior] / DEMO_TIME_FACTOR)
+    db.add_all(reversed(eventos))
+
+
 def paciente_simple(db, n: int, ruta: str) -> Paciente:
     sexo = random.choice(["M", "F"])
     p = Paciente(
@@ -166,22 +190,30 @@ def main():
                     db, cama.id,
                     ahora - timedelta(hours=horas_atras * random.uniform(0.9, 1.1) / DEMO_TIME_FACTOR),
                 )
-            db.add(EventoCama(
-                cama_id=cama.id, estado_anterior="DISPONIBLE", estado_nuevo=estado,
-                usuario="carga.inicial", rol="coordinacion", fecha=cama.estado_desde,
-                nota="Estado inicial de la demostración",
-            ))
+            if estado in ("FACTURADA", "LIMPIEZA", "ALISTAMIENTO", "DISPONIBLE"):
+                egreso_de_hoy(db, cama.id, estado, cama.estado_desde)
+            else:
+                db.add(EventoCama(
+                    cama_id=cama.id, estado_anterior="DISPONIBLE", estado_nuevo=estado,
+                    usuario="carga.inicial", rol="coordinacion", fecha=cama.estado_desde,
+                    nota="Estado inicial de la demostración",
+                ))
         manana = (ahora + timedelta(days=1)).replace(hour=7, minute=0, second=0, microsecond=0)
-        db.add_all([
-            Reserva(tipo="cirugia", referencia="CX-2026-0457", especialidad="Ortopedia", fecha_requerida=manana),
-            Reserva(tipo="cirugia", referencia="CX-2026-0458", especialidad="Cirugía general", fecha_requerida=manana),
-            Reserva(tipo="cirugia", referencia="CX-2026-0461", especialidad="Urología",
-                    fecha_requerida=manana + timedelta(days=1)),
-            Reserva(tipo="uci", referencia="UCI-CAMA-04", especialidad="Medicina interna",
-                    fecha_requerida=ahora + timedelta(hours=6)),
-            Reserva(tipo="remision", referencia="REF-ESE-0193", especialidad="Neumología",
-                    fecha_requerida=ahora + timedelta(hours=20)),
-        ])
+        # Reservas de pacientes que van a llegar (nombres, documentos y médicos ficticios)
+        medico = {m["especialidad"]: m["nombre"] for m in MEDICOS}
+        reservas = [
+            ("cirugia", "quirofano_cama", "Ortopedia", manana, "M"),
+            ("cirugia", "quirofano_cama", "Cirugía general", manana + timedelta(hours=2), "F"),
+            ("cirugia", "quirofano_cama", "Urología", manana + timedelta(days=1), "M"),
+            ("uci", "cama", "Medicina interna", ahora + timedelta(hours=6), "F"),
+            ("remision", "cama", "Neumología", ahora + timedelta(hours=20), "M"),
+        ]
+        prefijo = {"cirugia": "CX", "uci": "UCI", "remision": "REF"}
+        for i, (tipo, recurso, especialidad, fecha, sexo) in enumerate(reservas, start=1):
+            db.add(Reserva(tipo=tipo, recurso=recurso, referencia=f"{prefijo[tipo]}-{fecha.year}-{i:04d}",
+                           paciente_nombre=nombre_ficticio(200 + i * 3, sexo),
+                           paciente_documento=f"CC {1047480000 + i * 7919}",
+                           medico=medico[especialidad], especialidad=especialidad, fecha_requerida=fecha))
         # Pacientes de cirugía ambulatoria que están ahora en la clínica (uno lleva demasiado en admisión)
         for punto, minutos in (("PORTERIA", 4), ("ADMISION", 55), ("PREQUIRURGICO", 20), ("RECUPERACION", 40)):
             n += 1

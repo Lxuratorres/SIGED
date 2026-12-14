@@ -6,7 +6,7 @@ Después de la reunión de validación con la clínica, SIGED se enfoca en esto:
 
 1. **Trazabilidad del paciente** desde que llega a portería hasta que sale, en cirugía ambulatoria y en hospitalización.
 2. **Registro automático**: los puntos del recorrido llegan desde antenas RFID/BLE y desde el HIS (mensajes HL7 v2). El personal solo interviene en las excepciones.
-3. **Cuellos de botella**: tiempo promedio de cada paso frente a su tiempo máximo, para saber dónde se pierde el tiempo.
+3. **Cuellos de botella**: un tablero con el tiempo de cama que se está perdiendo hoy por retrasos y los 3 pasos que más se pasan de su tiempo máximo (con semáforo). El detalle por paso se abre solo si se necesita.
 4. **Trabajo en paralelo**: facturación adelanta la cuenta mientras se prepara el alta.
 5. **Predicción de la fecha de egreso** como complemento para planear (la clínica indicó que no es obligatoria).
 
@@ -23,12 +23,12 @@ Después de la reunión de validación con la clínica, SIGED se enfoca en esto:
 | Simulador | `POST /api/simulador/llegada`, `/api/simulador/siguiente` | Genera las lecturas que en el piloto envían las antenas y el HIS |
 | Ciclo de vida de la cama | `backend/app/estados.py` | 9 estados, quién registra cada uno y tiempos máximos (SLA) |
 | Cama automática | `backend/app/servicios.py` (`registrar_punto`) | El alta, la facturación y la salida del paciente mueven la cama sin que nadie pulse un botón |
-| Cuellos de botella | `GET /api/cuellos` | Promedio por paso frente a su máximo, en el ciclo de la cama y en cada ruta |
+| Cuellos de botella | `GET /api/cuellos` | Tiempo de cama perdido hoy, los 3 cuellos de botella y el promedio de cada paso frente a su máximo |
 | Trabajo en paralelo | `POST /api/pacientes/{id}/prefactura` | Si la cuenta está lista antes del alta, la cama pasa directo a "Facturada" |
 | Alertas | `backend/app/servicios.py`, `frontend/src/components/Notificaciones.jsx` | Revisión automática de tiempos máximos + centro de notificaciones propio (campana, avisos en el dispositivo y escalamiento a Coordinación) |
 | Predicción de estancia (complemento) | `backend/ml/` | Modelos P50 (probable) y P80 (a más tardar), reentrenables |
 | Pronóstico 24 y 48 h | `GET /api/pronostico` | Camas que se liberan vs. cirugías, traslados de UCI y remisiones |
-| Reservas tipo hotel | `/api/reservas` | Reserva y asignación de camas |
+| Reservas tipo hotel | `/api/reservas` | Reserva de cama o de quirófano + cama, con paciente, médico responsable y elección de la cama |
 | Integración FHIR | `backend/app/fhir.py` | Alternativa: recibe hospitalizaciones en formato HL7 FHIR R4 (`Encounter`) |
 | Tablero | `frontend/` | Recorrido, mapa de camas, cuellos de botella, alertas, reservas, pronóstico e indicadores |
 | Simulación del impacto | `simulation/simulacion_camas.py` | Cuánto baja la espera de cama al reducir los tiempos de rotación |
@@ -105,7 +105,7 @@ python simulation/simulacion_camas.py
 3. En **Probar las entradas automáticas** se puede enviar a mano una lectura de antena o un mensaje HL7 v2 y ver la respuesta (ACK).
 4. En **Mapa de camas**, la cama **H-315** arranca en "Alta médica" con más de 2 horas: ya tiene una **alerta** para Facturación. Si se simula la siguiente lectura de ese paciente (P-0015), la cama avanza sola.
 5. **Trabajo en paralelo**: en una cama en "Egreso probable" (H-313 o H-314), con el rol Facturación, pulsar *Iniciar prefactura* y *Cuenta lista*. Luego, con el rol Médico, registrar *Alta médica*: la cama pasa directo a "Facturada".
-6. En **Cuellos de botella** se ve qué paso se pasa más de su tiempo máximo. En los datos de demostración es la facturación de la cuenta.
+6. En **Cuellos de botella** se ve el tiempo de cama perdido hoy y los 3 pasos que más se pasan de su tiempo máximo. En los datos de demostración el primero es la facturación de la cuenta.
 7. Arriba a la derecha se elige el **rol**. Los botones del mapa de camas quedan para las excepciones; cada rol solo puede registrar sus propios pasos.
 8. Para que las alertas aparezcan rápido en la demo, en `.env` poner `DEMO_TIME_FACTOR=60` (cada minuto de tiempo máximo dura 1 segundo).
 
@@ -146,10 +146,15 @@ SIGED tiene su propio sistema de notificaciones, sin aplicaciones externas:
 
 Los avisos del dispositivo funcionan mientras SIGED está abierto (en una pestaña o instalado como aplicación). Para recibirlos con la aplicación cerrada, en el piloto se agregan notificaciones push, que necesitan HTTPS y salida a internet desde el servidor.
 
+## Colores
+
+El tablero usa la paleta de Clínica Medihelp: verde azulado `#00838F` como color principal y morado `#5A3C81` en botones y acentos. Los tiempos se muestran sin decimales (por ejemplo, 8 h 30 min o 2 días 22 h).
+
 ## Seguridad y datos
 
 - En el piloto no se guardan nombres ni documentos: cada paciente se identifica con un código (`P-0001`).
-- En este prototipo los pacientes tienen nombre, edad y sexo **ficticios**, solo para que la demostración se entienda mejor. Esos datos se generan en `backend/app/nombres_demo.py` y no se usan en el piloto.
+- En el piloto, el nombre y el documento de los pacientes de una reserva se consultan en el HIS cuando se necesitan.
+- En este prototipo los pacientes, sus documentos y los médicos son **ficticios**; los pacientes también tienen nombre, edad y sexo ficticios, solo para que la demostración se entienda mejor. Esos datos se generan en `backend/app/nombres_demo.py` y no se usan en el piloto.
 - Cada acción queda auditada (usuario, rol, fecha).
 - Los secretos van en `.env`, que no se sube al repositorio.
 - Pendiente para el piloto: inicio de sesión con roles (JWT) y cifrado HTTPS, conforme a la Ley 1581 de 2012.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api.js'
+import { duracion } from '../tiempo.js'
 
 const FILTROS = [['', 'Todas las rutas'], ['hospitalizacion', 'Hospitalización'], ['cirugia_ambulatoria', 'Cirugía ambulatoria']]
 const ETIQUETA_FUENTE = { rfid: 'RFID', ble: 'BLE', hl7: 'HIS', fhir: 'HIS', manual: 'Manual' }
@@ -16,12 +17,7 @@ export function hora(iso) {
   return new Date(iso).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })
 }
 
-export function duracion(min) {
-  if (min == null) return ''
-  if (min < 60) return `${min} min`
-  if (min < 1440) return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${Math.floor(min / 60)} h`
-  return `${(min / 1440).toFixed(1).replace('.', ',')} días`
-}
+export { duracion } from '../tiempo.js'
 
 function Paso({ p }) {
   return (

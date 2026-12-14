@@ -103,12 +103,17 @@ class Alerta(Base):
 
 
 class Reserva(Base):
-    """Reserva de cama tipo hotel: cirugía programada, traslado de UCI o remisión."""
+    """Reserva tipo hotel para un paciente que va a llegar: cirugía programada, traslado de UCI,
+    remisión o ingreso desde urgencias. Puede reservar solo la cama o el quirófano y la cama."""
     __tablename__ = "reservas"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    tipo: Mapped[str] = mapped_column(String(20))  # cirugia, uci, remision
-    referencia: Mapped[str] = mapped_column(String(60))  # código de la cirugía o remisión
+    tipo: Mapped[str] = mapped_column(String(20))  # cirugia, uci, remision, urgencias
+    referencia: Mapped[str] = mapped_column(String(60))  # número de la solicitud (se genera solo)
+    recurso: Mapped[str] = mapped_column(String(20), default="cama")  # cama, quirofano_cama
+    paciente_nombre: Mapped[str] = mapped_column(String(80), default="")      # ficticio en la demo
+    paciente_documento: Mapped[str] = mapped_column(String(30), default="")   # documento o código
+    medico: Mapped[str] = mapped_column(String(80), default="")               # médico responsable
     especialidad: Mapped[str] = mapped_column(String(60), default="")
     fecha_requerida: Mapped[datetime] = mapped_column(DateTime)
     estado: Mapped[str] = mapped_column(String(20), default="pendiente")  # pendiente, asignada, atendida

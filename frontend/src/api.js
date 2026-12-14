@@ -22,6 +22,7 @@ export const api = {
   pronostico: () => pedir('/pronostico'),
   reservas: () => pedir('/reservas'),
   crearReserva: (cuerpo) => post('/reservas', cuerpo),
+  catalogosReservas: () => pedir('/reservas/catalogos'),
   asignarReserva: (id, cuerpo) => post(`/reservas/${id}/asignar`, cuerpo),
   alertas: () => pedir('/alertas'),
   notificaciones: (rol) => pedir(`/notificaciones?rol=${rol}`),
