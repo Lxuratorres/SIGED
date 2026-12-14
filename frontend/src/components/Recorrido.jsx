@@ -19,7 +19,7 @@ export function hora(iso) {
 export function duracion(min) {
   if (min == null) return ''
   if (min < 60) return `${min} min`
-  if (min < 1440) return `${Math.floor(min / 60)} h ${min % 60} min`
+  if (min < 1440) return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${Math.floor(min / 60)} h`
   return `${(min / 1440).toFixed(1).replace('.', ',')} días`
 }
 
@@ -30,12 +30,23 @@ function Paso({ p }) {
       <strong>{p.nombre}</strong>
       {p.fecha ? (
         <>
-          <span className="cuando">{hora(p.fecha)} <i className={`fuente ${p.fuente}`} title={`${p.fuente_nombre}${p.lector ? ` · ${p.lector}` : ''}`}>{ETIQUETA_FUENTE[p.fuente] || p.fuente}</i></span>
+          <span className="cuando">
+            {hora(p.fecha)}{' '}
+            <i className={`fuente ${p.fuente}`} title={`${p.fuente_nombre}${p.lector ? ` · ${p.lector}` : ''}`}>
+              {ETIQUETA_FUENTE[p.fuente] || p.fuente}
+            </i>
+          </span>
           {p.minutos != null && (
-            <span className="tiempo">{p.estado === 'actual' ? 'lleva ' : ''}{duracion(p.minutos)}{p.maximo ? ` / máx. ${p.maximo}` : ''}</span>
+            <span className="tiempo">
+              {p.estado === 'actual' ? 'lleva ' : ''}
+              {duracion(p.minutos)}
+              {p.maximo ? ` / máx. ${duracion(p.maximo)}` : ''}
+            </span>
           )}
         </>
-      ) : <span className="cuando pendiente">pendiente</span>}
+      ) : (
+        <span className="cuando pendiente">pendiente</span>
+      )}
     </li>
   )
 }
@@ -78,11 +89,15 @@ function Entradas({ recorridos, onHecho }) {
             </label>
             <label>Lector
               <select value={lector} onChange={(e) => setLector(e.target.value)}>
-                {config && Object.entries(config.lectores).map(([k, v]) => <option key={k} value={k}>{k} · {config.puntos[v.punto]}</option>)}
+                {config && Object.entries(config.lectores).map(([k, v]) => (
+                  <option key={k} value={k}>{k} · {config.puntos[v.punto]}</option>
+                ))}
               </select>
             </label>
           </div>
-          <button className="primario" onClick={() => enviar(() => api.lectura({ tag: codigo, lector }))}>Enviar lectura</button>
+          <button className="primario" onClick={() => enviar(() => api.lectura({ tag: codigo, lector }))}>
+            Enviar lectura
+          </button>
         </div>
         <div>
           <h4>Mensaje HL7 v2 del HIS</h4>
@@ -92,7 +107,9 @@ function Entradas({ recorridos, onHecho }) {
             ))}
           </div>
           <textarea rows={4} value={mensaje} onChange={(e) => setMensaje(e.target.value)} placeholder="Elija un mensaje de ejemplo o pegue uno" />
-          <button className="primario" disabled={!mensaje} onClick={() => enviar(() => api.hl7(mensaje))}>Enviar mensaje</button>
+          <button className="primario" disabled={!mensaje} onClick={() => enviar(() => api.hl7(mensaje))}>
+            Enviar mensaje
+          </button>
         </div>
       </div>
       {respuesta && <pre className="respuesta">{respuesta}</pre>}
@@ -140,38 +157,60 @@ export default function Recorrido({ onCambio }) {
 
       <div className="barra">
         <div className="filtros">
-          {FILTROS.map(([v, t]) => <button key={v} className={ruta === v ? 'activa' : ''} onClick={() => setRuta(v)}>{t}</button>)}
+          {FILTROS.map(([v, t]) => (
+            <button key={v} className={ruta === v ? 'activa' : ''} onClick={() => setRuta(v)}>{t}</button>
+          ))}
         </div>
         <div className="acciones">
           <button onClick={() => ejecutar(() => api.simularLlegada())}>+ Llegada a portería</button>
           <button onClick={() => ejecutar(() => api.simularSiguiente())}>Siguiente lectura</button>
-          <label className="interruptor"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />Simulación automática</label>
+          <label className="interruptor">
+            <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
+            Simulación automática
+          </label>
         </div>
       </div>
       {aviso && <div className="error">{aviso}</div>}
 
       <div className="recorridos">
-        {recorridos.map((r) => (
-          <article key={r.paciente.id} className={`recorrido ${r.terminado ? 'terminado' : ''} ${r.fuera_de_tiempo ? 'tarde' : ''}`}>
-            <header>
-              <div>
-                <strong className="codigo">{r.paciente.codigo}</strong>
-                <span className={`ruta ${r.paciente.ruta}`}>{r.paciente.ruta_nombre}</span>
-                {r.paciente.cama && <span className="chip">Cama {r.paciente.cama}</span>}
-              </div>
-              <div className="donde">
-                {r.terminado ? <span className="chip gris">Salió de la clínica</span> : (
-                  <>
-                    <span>Ahora en <b>{r.punto_actual}</b> · {duracion(r.minutos_en_punto)}{r.maximo ? ` (máx. ${r.maximo} min)` : ''}</span>
-                    {r.fuera_de_tiempo && <span className="chip rojo">Fuera de tiempo</span>}
-                    <button className="mini" onClick={() => ejecutar(() => api.simularSiguiente(r.paciente.id))}>Simular siguiente lectura</button>
-                  </>
-                )}
-              </div>
-            </header>
-            <ol className="pasos">{r.pasos.map((p) => <Paso key={p.punto} p={p} />)}</ol>
-          </article>
-        ))}
+        {recorridos.map((r) => {
+          const pac = r.paciente
+          const nombreMostrar = pac.nombre || pac.codigo
+          return (
+            <article key={pac.id} className={`recorrido ${r.terminado ? 'terminado' : ''} ${r.fuera_de_tiempo ? 'tarde' : ''}`}>
+              <header>
+                <div>
+                  <strong className="codigo">{nombreMostrar}</strong>
+                  <span className="meta-paciente">
+                    {pac.codigo}
+                    {pac.edad != null && ` · ${pac.edad} años`}
+                    {pac.sexo && ` · ${pac.sexo === 'F' ? 'Mujer' : 'Hombre'}`}
+                  </span>
+                  <span className={`ruta ${pac.ruta}`}>{pac.ruta_nombre}</span>
+                  {pac.cama && <span className="chip">Cama {pac.cama}</span>}
+                </div>
+                <div className="donde">
+                  {r.terminado ? (
+                    <span className="chip gris">Salió de la clínica</span>
+                  ) : (
+                    <>
+                      <span>
+                        Ahora en <b>{r.punto_actual}</b>
+                        {r.minutos_en_punto != null && ` · lleva ${duracion(r.minutos_en_punto)}`}
+                        {r.maximo ? ` (máx. ${duracion(r.maximo)})` : ''}
+                      </span>
+                      {r.fuera_de_tiempo && <span className="chip rojo">Fuera de tiempo</span>}
+                      <button className="mini" onClick={() => ejecutar(() => api.simularSiguiente(pac.id))}>
+                        Simular siguiente lectura
+                      </button>
+                    </>
+                  )}
+                </div>
+              </header>
+              <ol className="pasos">{r.pasos.map((p) => <Paso key={p.punto} p={p} />)}</ol>
+            </article>
+          )
+        })}
       </div>
 
       <Entradas recorridos={recorridos} onHecho={() => { cargar(); onCambio() }} />

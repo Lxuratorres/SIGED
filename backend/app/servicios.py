@@ -9,6 +9,7 @@ from . import prediccion
 from .config import DEMO_TIME_FACTOR, ESCALAMIENTO_MINUTOS
 from .estados import NOMBRES, SLA, TRANSICIONES, TransicionInvalida, validar_transicion
 from .models import Alerta, Cama, EventoCama, EventoPaciente, Paciente, Reserva
+from .nombres_demo import nombre_ficticio, sexo_para
 from .recorrido import (FUENTE_TIPICA, NOMBRES_FUENTE, NOMBRES_RUTA, PUNTOS, RUTAS, SLA_PUNTO,
                         lector_de, siguiente_punto)
 
@@ -71,7 +72,9 @@ def admitir(db: Session, cama: Cama, datos: dict, usuario: str, rol: str, fuente
     p50, p80 = prediccion.predecir_total(datos["edad"], grupo, datos["severidad"],
                                          datos["tipo_ingreso"], datos["procedimiento_quirurgico"])
     total = db.scalar(select(Paciente.id).order_by(Paciente.id.desc())) or 0
+    sexo = sexo_para(grupo)  # nombre y sexo ficticios, solo para la demostración
     paciente = Paciente(codigo=f"P-{total + 1:04d}", grupo_diagnostico=grupo,
+                        nombre=nombre_ficticio(total + 1, sexo), sexo=sexo,
                         estancia_p50=p50, estancia_p80=p80, **datos)
     db.add(paciente)
     db.flush()
@@ -262,14 +265,20 @@ def registrar_punto(db: Session, paciente: Paciente, punto: str, fuente: str, le
 
 def crear_paciente(db: Session, ruta: str, codigo: str | None = None, edad: int = 45, cie10: str = "K40.9",
                    severidad: int = 1, tipo_ingreso: str = "programado", procedimiento: int = 1) -> Paciente:
-    """Paciente nuevo que todavía no tiene cama (por ejemplo, de cirugía ambulatoria)."""
+    """Paciente nuevo que todavía no tiene cama (por ejemplo, de cirugía ambulatoria).
+    Nombre y sexo son ficticios solo para la demostración."""
     from ml.datos_sinteticos import grupo_desde_cie10
 
+    total = db.scalar(select(Paciente.id).order_by(Paciente.id.desc())) or 0
     if not codigo:
-        total = db.scalar(select(Paciente.id).order_by(Paciente.id.desc())) or 0
         codigo = f"P-{total + 1:04d}"
-    paciente = Paciente(codigo=codigo, edad=edad, diagnostico_cie10=cie10, grupo_diagnostico=grupo_desde_cie10(cie10),
-                        severidad=severidad, tipo_ingreso=tipo_ingreso, procedimiento_quirurgico=procedimiento, ruta=ruta)
+    grupo = grupo_desde_cie10(cie10)
+    sexo = sexo_para(grupo)
+    paciente = Paciente(
+        codigo=codigo, nombre=nombre_ficticio(total + 1, sexo), sexo=sexo, edad=edad,
+        diagnostico_cie10=cie10, grupo_diagnostico=grupo,
+        severidad=severidad, tipo_ingreso=tipo_ingreso, procedimiento_quirurgico=procedimiento, ruta=ruta,
+    )
     db.add(paciente)
     db.flush()
     return paciente
@@ -335,8 +344,16 @@ def recorrido_paciente(db: Session, paciente: Paciente, eventos: list[EventoPaci
     paso_actual = next((p for p in pasos if p["estado"] == "actual"), None)
     cama = cama_de(db, paciente)
     return {
-        "paciente": {"id": paciente.id, "codigo": paciente.codigo, "ruta": paciente.ruta,
-                     "ruta_nombre": NOMBRES_RUTA[paciente.ruta], "cama": cama.codigo if cama else None},
+        "paciente": {
+            "id": paciente.id,
+            "codigo": paciente.codigo,
+            "nombre": getattr(paciente, "nombre", "") or "",
+            "sexo": getattr(paciente, "sexo", "") or "",
+            "edad": paciente.edad,
+            "ruta": paciente.ruta,
+            "ruta_nombre": NOMBRES_RUTA[paciente.ruta],
+            "cama": cama.codigo if cama else None,
+        },
         "terminado": terminado,
         "punto_actual": paso_actual["nombre"] if paso_actual else None,
         "minutos_en_punto": paso_actual["minutos"] if paso_actual else None,

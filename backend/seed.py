@@ -2,7 +2,7 @@
 ambulatoria en recorrido y un historial de egresos para calcular los cuellos de botella.
 
 Uso:  python seed.py          (borra y vuelve a crear la base de datos)
-Todos los pacientes son ficticios y se identifican solo con un código.
+Todos los pacientes son ficticios. Los nombres y sexos son solo para la demostración.
 """
 import random
 from datetime import datetime, timedelta
@@ -11,6 +11,7 @@ from app import prediccion
 from app.config import DEMO_TIME_FACTOR
 from app.db import Base, SessionLocal, engine
 from app.models import Cama, EventoCama, EventoPaciente, Paciente, Reserva
+from app.nombres_demo import nombre_ficticio, sexo_para
 from app.recorrido import FUENTE_TIPICA, RUTAS, lector_de
 from app.servicios import MENSAJE_HL7
 from ml.datos_sinteticos import CODIGOS_EJEMPLO, grupo_desde_cie10
@@ -33,34 +34,57 @@ PLAN = (
 def paciente_aleatorio(n: int, dias: float) -> Paciente:
     letra = random.choice(list(CODIGOS_EJEMPLO))
     cie10 = random.choice(CODIGOS_EJEMPLO[letra])
-    datos = dict(edad=random.randint(18, 90), severidad=random.choice([1, 2, 2, 3, 4]),
-                 tipo_ingreso=random.choice(["urgencias", "urgencias", "programado", "remision", "uci"]),
-                 procedimiento_quirurgico=random.choice([0, 0, 1]))
     grupo = grupo_desde_cie10(cie10)
-    p50, p80 = prediccion.predecir_total(datos["edad"], grupo, datos["severidad"],
-                                         datos["tipo_ingreso"], datos["procedimiento_quirurgico"])
-    return Paciente(codigo=f"P-{n:04d}", diagnostico_cie10=cie10, grupo_diagnostico=grupo,
-                    ingreso=datetime.now() - timedelta(days=dias), estancia_p50=p50, estancia_p80=p80, **datos)
+    sexo = sexo_para(grupo)
+    # Un diagnóstico obstétrico corresponde a una mujer en edad fértil
+    edad = random.randint(18, 42) if grupo == "Obstétrico" else random.randint(18, 90)
+    datos = dict(
+        edad=edad,
+        severidad=random.choice([1, 2, 2, 3, 4]),
+        tipo_ingreso=random.choice(["urgencias", "urgencias", "programado", "remision", "uci"]),
+        procedimiento_quirurgico=random.choice([0, 0, 1]),
+        sexo=sexo,
+        nombre=nombre_ficticio(n, sexo),
+    )
+    p50, p80 = prediccion.predecir_total(
+        datos["edad"], grupo, datos["severidad"],
+        datos["tipo_ingreso"], datos["procedimiento_quirurgico"],
+    )
+    return Paciente(
+        codigo=f"P-{n:04d}", diagnostico_cie10=cie10, grupo_diagnostico=grupo,
+        ingreso=datetime.now() - timedelta(days=dias), estancia_p50=p50, estancia_p80=p80, **datos,
+    )
 
 
 def agregar_historial(db, cama_id: int, inicio: datetime):
     """Un egreso pasado completo, con los tiempos típicos de hoy (línea base de ~8 h del alta a cama lista).
     Los tiempos se guardan en la escala de la demostración (DEMO_TIME_FACTOR)."""
-    pasos = [("OCUPADA", "ALTA_MEDICA", "medico", 0), ("ALTA_MEDICA", "FACTURADA", "facturacion", 3.5),
-             ("FACTURADA", "PACIENTE_SALIO", "enfermeria", 1.5), ("PACIENTE_SALIO", "LIMPIEZA", "servicios_generales", 1.5),
-             ("LIMPIEZA", "ALISTAMIENTO", "servicios_generales", 1.0), ("ALISTAMIENTO", "DISPONIBLE", "mantenimiento", 0.5)]
+    pasos = [
+        ("OCUPADA", "ALTA_MEDICA", "medico", 0),
+        ("ALTA_MEDICA", "FACTURADA", "facturacion", 3.5),
+        ("FACTURADA", "PACIENTE_SALIO", "enfermeria", 1.5),
+        ("PACIENTE_SALIO", "LIMPIEZA", "servicios_generales", 1.5),
+        ("LIMPIEZA", "ALISTAMIENTO", "servicios_generales", 1.0),
+        ("ALISTAMIENTO", "DISPONIBLE", "mantenimiento", 0.5),
+    ]
     t = inicio
     for anterior, nuevo, rol, horas in pasos:
         t = t + timedelta(hours=horas * random.uniform(0.7, 1.3) / DEMO_TIME_FACTOR)
-        db.add(EventoCama(cama_id=cama_id, estado_anterior=anterior, estado_nuevo=nuevo,
-                          usuario="historico", rol=rol, fecha=t, nota="Egreso histórico (demostración)"))
+        db.add(EventoCama(
+            cama_id=cama_id, estado_anterior=anterior, estado_nuevo=nuevo,
+            usuario="historico", rol=rol, fecha=t, nota="Egreso histórico (demostración)",
+        ))
 
 
 # Minutos típicos que el paciente pasa en cada punto antes de llegar al siguiente (línea base de ejemplo)
 BASE_RECORRIDO = {
-    "hospitalizacion": {"PORTERIA": 8, "ADMISION": 25, "HABITACION": 3 * 1440, "ALTA_MEDICA": 205, "FACTURACION": 85},
-    "cirugia_ambulatoria": {"PORTERIA": 9, "ADMISION": 42, "PREQUIRURGICO": 50, "QUIROFANO": 70,
-                            "RECUPERACION": 105, "ALTA_MEDICA": 80, "FACTURACION": 40},
+    "hospitalizacion": {
+        "PORTERIA": 8, "ADMISION": 25, "HABITACION": 3 * 1440, "ALTA_MEDICA": 205, "FACTURACION": 85,
+    },
+    "cirugia_ambulatoria": {
+        "PORTERIA": 9, "ADMISION": 42, "PREQUIRURGICO": 50, "QUIROFANO": 70,
+        "RECUPERACION": 105, "ALTA_MEDICA": 80, "FACTURACION": 40,
+    },
 }
 
 
@@ -71,9 +95,19 @@ def evento_paciente(paciente_id: int, punto: str, fecha: datetime) -> EventoPaci
 
 
 def paciente_simple(db, n: int, ruta: str) -> Paciente:
-    p = Paciente(codigo=f"P-{n:04d}", edad=random.randint(18, 85), diagnostico_cie10="K40.9",
-                 grupo_diagnostico="Digestivo", severidad=1, tipo_ingreso="programado",
-                 procedimiento_quirurgico=1, ruta=ruta)
+    sexo = random.choice(["M", "F"])
+    p = Paciente(
+        codigo=f"P-{n:04d}",
+        nombre=nombre_ficticio(n, sexo),
+        sexo=sexo,
+        edad=random.randint(18, 85),
+        diagnostico_cie10="K40.9",
+        grupo_diagnostico="Digestivo",
+        severidad=1,
+        tipo_ingreso="programado",
+        procedimiento_quirurgico=1,
+        ruta=ruta,
+    )
     db.add(p)
     db.flush()
     return p
@@ -102,8 +136,10 @@ def main():
     with SessionLocal() as db:
         n = 0
         for i, (estado, horas, dias) in enumerate(PLAN, start=1):
-            cama = Cama(codigo=f"H-3{i:02d}", area=AREA, estado=estado,
-                        estado_desde=ahora - timedelta(hours=horas / DEMO_TIME_FACTOR))
+            cama = Cama(
+                codigo=f"H-3{i:02d}", area=AREA, estado=estado,
+                estado_desde=ahora - timedelta(hours=horas / DEMO_TIME_FACTOR),
+            )
             if dias is not None and estado in ("OCUPADA", "EGRESO_PROBABLE", "ALTA_MEDICA", "FACTURADA"):
                 n += 1
                 p = paciente_aleatorio(n, dias)
@@ -126,10 +162,15 @@ def main():
             # Dos egresos pasados por cama: con ellos se calculan los cuellos de botella
             antes = (dias or 0) * 24
             for horas_atras in (antes + 30, antes + 78):
-                agregar_historial(db, cama.id, ahora - timedelta(hours=horas_atras * random.uniform(0.9, 1.1) / DEMO_TIME_FACTOR))
-            db.add(EventoCama(cama_id=cama.id, estado_anterior="DISPONIBLE", estado_nuevo=estado,
-                              usuario="carga.inicial", rol="coordinacion", fecha=cama.estado_desde,
-                              nota="Estado inicial de la demostración"))
+                agregar_historial(
+                    db, cama.id,
+                    ahora - timedelta(hours=horas_atras * random.uniform(0.9, 1.1) / DEMO_TIME_FACTOR),
+                )
+            db.add(EventoCama(
+                cama_id=cama.id, estado_anterior="DISPONIBLE", estado_nuevo=estado,
+                usuario="carga.inicial", rol="coordinacion", fecha=cama.estado_desde,
+                nota="Estado inicial de la demostración",
+            ))
         manana = (ahora + timedelta(days=1)).replace(hour=7, minute=0, second=0, microsecond=0)
         db.add_all([
             Reserva(tipo="cirugia", referencia="CX-2026-0457", especialidad="Ortopedia", fecha_requerida=manana),
@@ -153,8 +194,10 @@ def main():
                 fin = ahora - timedelta(hours=random.uniform(20, 120) / DEMO_TIME_FACTOR)
                 recorrido(db, paciente_simple(db, n, ruta), "SALIDA", fin)
         db.commit()
-    print(f"Datos de demostración cargados: {len(PLAN)} camas, {activos} pacientes en la clínica, "
-          f"{n - activos} recorridos históricos y 5 reservas")
+    print(
+        f"Datos de demostración cargados: {len(PLAN)} camas, {activos} pacientes en la clínica, "
+        f"{n - activos} recorridos históricos y 5 reservas"
+    )
 
 
 if __name__ == "__main__":
