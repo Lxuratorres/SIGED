@@ -404,8 +404,8 @@ def test_si_no_contesta_responde_desde_las_alertas(cliente):
 class SpekoFalso:
     """Imita la API de Speko: cada elemento de 'guiones' es lo que dice la persona en un intento."""
 
-    def __init__(self, guiones, buzon=False, fin=None):
-        self.guiones, self.buzon, self.marcadas, self.fin = guiones, buzon, [], fin or {}
+    def __init__(self, guiones, buzon=False, fin=None, despedida="Gracias, queda registrado."):
+        self.guiones, self.buzon, self.marcadas, self.fin, self.despedida = guiones, buzon, [], fin or {}, despedida
 
     def __call__(self, metodo, ruta, **datos):
         if ruta == "/v1/sessions/phone":
@@ -413,7 +413,8 @@ class SpekoFalso:
             return {"sessionId": "s", "status": "dialing"}
         dicho = self.guiones[len(self.marcadas) - 1]
         return {"ended_at": "x", **self.fin, "report": {"voicemail": {"detected": self.buzon}},
-                "transcript": {"entries": [{"source": "agent", "text": "Hola"}] + [{"source": "user", "text": t} for t in dicho]}}
+                "transcript": {"entries": [{"source": "agent", "text": "Hola"}] + [{"source": "user", "text": t} for t in dicho]
+                                       + [{"source": "agent", "text": self.despedida}] * bool(dicho)}}
 
 
 @pytest.mark.parametrize("guiones, buzon, intentos, fase, marcadas", [
@@ -438,6 +439,23 @@ def test_llamada_real(cliente, monkeypatch, guiones, buzon, intentos, fase, marc
     assert s["fase"] == fase and len(falso.marcadas) == marcadas
     assert falso.marcadas[0]["firstMessage"] == ll["pregunta"]
     assert alerta_facturacion(cliente)["espera_respuesta"] == (fase == "pendiente")
+
+
+def test_llamada_real_agente_deja_pendiente(cliente, monkeypatch):
+    """Si el agente avisa que deja la pregunta en las alertas, queda pendiente aunque la frase de la persona no se reconozca."""
+    falso = SpekoFalso([["Estoy en una reunión"]],
+                       despedida="Está bien. Le dejo la pregunta en las alertas de SIGED para que responda cuando tenga tiempo.")
+    for nombre, valor in {"api": falso, "SPEKO_API_KEY": "k", "SPEKO_TELEFONO": "+573000000000", "CADA_SEG": 0}.items():
+        monkeypatch.setattr(speko, nombre, valor)
+    cliente.post("/api/llamadas/ajustes", json={"intentos": 1})
+    ll = cliente.post(f"/api/alertas/{alerta_facturacion(cliente)['id']}/llamada?real=true").json()
+    for _ in range(200):
+        s = cliente.get(f"/api/llamadas/{ll['id']}/seguimiento").json()
+        if s["fase"] not in ("marcando", "en_llamada"):
+            break
+        time.sleep(0.02)
+    assert s["fase"] == "pendiente" and "ocupado" not in s
+    assert alerta_facturacion(cliente)["espera_respuesta"]
 
 
 @pytest.mark.parametrize("motivo, fase", [

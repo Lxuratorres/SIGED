@@ -23,6 +23,7 @@ CADA_SEG = 1.5
 ESPERA_INFORME_SEG = 12   # al colgar, Speko tarda un poco en decir si contestó un buzón
 PAUSA_REINTENTO_SEG = 5
 NO_CONTESTO = {"sip_no_answer", "sip_busy", "sip_declined"}   # el celular sonó o estaba ocupado: no es una falla
+DEJA_PENDIENTE = "en las alertas de siged"   # frase con la que el agente avisa que la persona no puede hablar
 
 _una_a_la_vez = threading.Lock()
 _seguimiento: dict[int, dict] = {}   # llamada -> lo que muestra el tablero mientras ocurre
@@ -61,13 +62,13 @@ def llamar(llamada_id: int, pregunta: str, intentos: int) -> None:
     if not _una_a_la_vez.acquire(blocking=False):
         raise ErrorSpeko("Ya hay una llamada en curso")
     _seguimiento[llamada_id] = {"fase": "marcando", "intento": 1, "intentos": intentos, "dialogo": [],
-                                "error": None, "resultado": None, "sesion": None, "colgar": False}
+                                "error": None, "resultado": None, "sesion": None, "colgar": False, "ocupado": False}
     threading.Thread(target=_seguir, args=(llamada_id, pregunta, intentos), daemon=True).start()
 
 
 def estado(llamada_id: int) -> dict | None:
     s = _seguimiento.get(llamada_id)
-    return s and {k: v for k, v in s.items() if k not in ("sesion", "colgar")}
+    return s and {k: v for k, v in s.items() if k not in ("sesion", "colgar", "ocupado")}
 
 
 def colgar(llamada_id: int) -> None:
@@ -88,7 +89,7 @@ def _seguir(llamada_id: int, pregunta: str, intentos: int) -> None:
                 time.sleep(PAUSA_REINTENTO_SEG)
         with SessionLocal() as db:
             llamada = db.get(Llamada, llamada_id)
-            if texto and not llamadas.no_puede_hablar(texto):
+            if texto and not s["ocupado"] and not llamadas.no_puede_hablar(texto):
                 s["resultado"] = llamadas.responder(db, llamada, texto[:1000])
                 s["fase"] = "terminada"
             elif s["colgar"] and not texto:
@@ -148,6 +149,8 @@ def _un_intento(s: dict, pregunta: str) -> str:
         if ((informe or {}).get("voicemail") or {}).get("detected"):
             return ""   # contestó el buzón de voz, no una persona
         dicho = " ".join(t["text"].strip() for t in turnos if t["source"] == "user")
+        # el agente decide cuándo la persona no puede hablar: si se lo dijo, SIGED deja la pregunta pendiente
+        s["ocupado"] = any(DEJA_PENDIENTE in t["text"].lower() for t in turnos if t["source"] == "agent")
         motivo = c.get("end_reason")
         if c.get("status") == "failed" and not dicho and not s["colgar"] and motivo not in NO_CONTESTO:
             raise ErrorSpeko(f"La llamada no se pudo conectar ({motivo or 'sin detalle'}). Continúa por el navegador")

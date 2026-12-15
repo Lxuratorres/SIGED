@@ -147,11 +147,13 @@ En esta versión la llamada es **simulada**: no marca a ningún teléfono ni tie
    ```
    SPEKO_API_KEY=la_clave
    SPEKO_TELEFONO=+573001234567
+   SPEKO_AGENTE=agent_el_id_del_agente
    ```
+   `SPEKO_AGENTE` es el agente de voz que conversa. Tiene que ser de la **misma cuenta** de Speko que la clave; si no, Speko rechaza la llamada.
 3. Iniciar el backend con `uvicorn app.main:app --reload --env-file .env`.
 4. En **Alertas**, cambiar **Llamada** de *Por el navegador* a *Al celular*. Siempre empieza en *Por el navegador* para no gastar saldo sin querer. Si el celular falla, **Continuar por el navegador** corta esa llamada y hace la misma pregunta con el micrófono del computador.
 
-La respuesta se guarda con los mismos pasos de la simulada. Si contesta un buzón de voz, cuenta como no contestada. Cada intento real tiene costo.
+La respuesta se guarda con los mismos pasos de la simulada. Si contesta un buzón de voz, cuenta como no contestada. Si el agente le avisa a la persona que deja la pregunta en las alertas de SIGED (porque está ocupada), queda pendiente y no se registra como causa. Cada intento real tiene costo.
 
 ### Telegram (pendiente)
 
