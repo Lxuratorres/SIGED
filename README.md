@@ -149,7 +149,7 @@ En esta versión la llamada es **simulada**: no marca a ningún teléfono ni tie
    SPEKO_TELEFONO=+573001234567
    ```
 3. Iniciar el backend con `uvicorn app.main:app --reload --env-file .env`.
-4. En **Alertas**, cambiar **Llamada** de *Simulada* a *Real*. Siempre empieza en *Simulada* para no gastar saldo sin querer.
+4. En **Alertas**, cambiar **Llamada** de *Por el navegador* a *Al celular*. Siempre empieza en *Por el navegador* para no gastar saldo sin querer. Si el celular falla, **Continuar por el navegador** corta esa llamada y hace la misma pregunta con el micrófono del computador.
 
 La respuesta se guarda con los mismos pasos de la simulada. Si contesta un buzón de voz, cuenta como no contestada. Cada intento real tiene costo.
 

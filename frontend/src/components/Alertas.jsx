@@ -30,8 +30,8 @@ export default function Alertas({ alertas, usuario, onCambio }) {
         {celular && (
           <label>Llamada
             <select value={real ? 'real' : 'simulada'} onChange={(e) => setReal(e.target.value === 'real')}>
-              <option value="simulada">Simulada</option>
-              <option value="real">Real al celular •• {celular}</option>
+              <option value="simulada">Por el navegador</option>
+              <option value="real">Al celular •• {celular}</option>
             </select>
           </label>
         )}
@@ -74,7 +74,7 @@ export default function Alertas({ alertas, usuario, onCambio }) {
       )}
 
       {llamando && real && (
-        <LlamadaReal alerta={llamando} onCerrar={() => setLlamando(null)} onRegistrada={() => { cargarCausas(); onCambio() }} />
+        <LlamadaReal alerta={llamando} onNavegador={() => setReal(false)} onCerrar={() => setLlamando(null)} onRegistrada={() => { cargarCausas(); onCambio() }} />
       )}
       {llamando && !real && (
         <Llamada alerta={llamando} onCerrar={() => setLlamando(null)} onRegistrada={() => { cargarCausas(); onCambio() }} />

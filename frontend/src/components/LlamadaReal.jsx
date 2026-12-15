@@ -6,7 +6,7 @@ import { Causa } from './Llamada.jsx'
 const FASES = { en_llamada: 'En llamada', terminada: 'Llamada terminada', pendiente: 'No pudo responder', cancelada: 'Llamada cancelada', error: 'No se pudo llamar' }
 
 /** Llamada telefónica real (Speko). El servidor marca y sigue la conversación; aquí solo se muestra. */
-export default function LlamadaReal({ alerta, onCerrar, onRegistrada }) {
+export default function LlamadaReal({ alerta, onCerrar, onRegistrada, onNavegador }) {
   const [llamada, setLlamada] = useState(null)
   const [s, setS] = useState({ fase: 'marcando', intento: 1, intentos: 1, dialogo: [] })
   const ventana = useRef(null)
@@ -29,6 +29,12 @@ export default function LlamadaReal({ alerta, onCerrar, onRegistrada }) {
     return () => clearInterval(t)
   }, [llamada, activa])
 
+  // Plan B en vivo: corta la llamada al celular, si sigue, y hace la misma pregunta por el navegador
+  const alNavegador = () => {
+    if (activa && llamada) api.colgarLlamada(llamada.id).catch(() => {})
+    onNavegador()
+  }
+
   return (
     <dialog ref={ventana} className="llamada" onClose={onCerrar} aria-label="Llamada al encargado">
       <header className={activa ? 'timbrando' : ''}>
@@ -45,6 +51,7 @@ export default function LlamadaReal({ alerta, onCerrar, onRegistrada }) {
       </div>
       {s.fase === 'pendiente' && <p className="nota">La pregunta quedó en las alertas de su área para que responda cuando tenga tiempo.</p>}
       {s.resultado && <Causa llamada={s.resultado} />}
+      {s.fase !== 'terminada' && <button className="contestar" onClick={alNavegador}>Continuar por el navegador</button>}
       {activa && llamada && <button className="colgar" onClick={() => api.colgarLlamada(llamada.id).catch(() => {})}>Colgar</button>}
       <button className="colgar" onClick={() => ventana.current.close()}>{activa ? 'Ocultar (la llamada sigue)' : 'Cerrar'}</button>
     </dialog>
