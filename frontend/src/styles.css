@@ -408,3 +408,10 @@ button.escaner-boton:active:not(:disabled) { transform: scale(.98); }
 .recorrido.escaneado { border-left-color: var(--verde); opacity: 1; animation: recien 2.5s ease-out; }
 @keyframes recien { from { background: #bfead6; transform: translateY(-8px); } }
 @media (prefers-reduced-motion: reduce) { .escaner-boton.escuchando, .recorrido.escaneado { animation: none; } }
+.escaner-camara { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 28px; background: var(--oscuro); }
+.escaner .segmentado button { padding: 8px 4px; }
+.escaner-ruta .nota { margin: 3px 0 0; }
+.ventana-qr { border: none; border-radius: var(--radio); padding: 24px; width: min(360px, 92vw); text-align: center; box-shadow: 0 20px 50px rgba(20, 60, 70, .25); }
+.ventana-qr::backdrop { background: rgba(29, 36, 51, .55); }
+.ventana-qr img { width: 100%; display: block; }
+.ventana-qr .nota { margin: 0 0 6px; }

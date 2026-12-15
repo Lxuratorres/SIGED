@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { hora } from './Recorrido.jsx'
+import CamaraQR from './CamaraQR.jsx'
 
 // Escáner de manillas para el celular. No se elige la ubicación: cada lectura lleva al paciente
-// al siguiente punto de su ruta. La lectura puede venir del botón (simulación) o de una tarjeta
-// RFID/NFC acercada al teléfono; las dos llegan al mismo POST /api/lecturas.
+// al siguiente punto de su ruta. La lectura puede venir del botón (simulación), de una tarjeta
+// RFID/NFC acercada al teléfono o del QR del paciente; todas llegan al mismo POST /api/lecturas.
 
 const LUGAR = {
   PORTERIA: 'Portería', ADMISION: 'Admisión', PREQUIRURGICO: 'Prequirúrgico', QUIROFANO: 'Quirófano',
@@ -28,7 +29,8 @@ export default function Escaner() {
   const [manilla, setManilla] = useState(NUEVA) // código del paciente elegido, o NUEVA
   const [codigo, setCodigo] = useState('')
   const [ruta, setRuta] = useState('cirugia_ambulatoria')
-  const [modo, setModo] = useState('boton') // boton · nfc
+  const [modo, setModo] = useState('boton') // boton · nfc · qr
+  const [camara, setCamara] = useState('') // punto de la cámara fija; vacío: sigue la ruta del paciente
   const [ocupado, setOcupado] = useState(false)
   const [mensaje, setMensaje] = useState(null) // { tipo: 'bien' | 'igual' | 'mal', texto, detalle }
   const [actual, setActual] = useState(null) // recorrido del último paciente escaneado
@@ -49,11 +51,11 @@ export default function Escaner() {
     enviando.current = true
     setOcupado(true)
     try {
-      const r = await api.lectura({ tag, ruta })
+      const r = await api.lectura(modo !== 'qr' ? { tag, ruta } : camara ? { tag, lector: `CAM-${camara}` } : { tag, medio: 'qr' })
       const { codigo: cod, nombre } = r.paciente
       const lugar = LUGAR[r.registro.punto]
       if (r.registro.repetida) {
-        setMensaje({ tipo: 'igual', texto: `${cod} ya quedó en ${lugar}`, detalle: 'Espera un momento antes de volver a escanear.' })
+        setMensaje({ tipo: 'igual', texto: `${cod} ya quedó en ${lugar}`, detalle: camara && modo === 'qr' ? 'La cámara lo vio, pero no hay un paso nuevo.' : 'Espera un momento antes de volver a escanear.' })
       } else {
         navigator.vibrate?.(200)
         setMensaje({ tipo: 'bien', texto: `Paciente ${cod} registrado en ${lugar}`, detalle: `${nombre} · ${hora(r.ultima_lectura)}` })
@@ -72,10 +74,11 @@ export default function Escaner() {
   const alLeer = useRef(escanear)
   alLeer.current = escanear
 
-  const conBoton = () => {
+  const sinNfc = (nuevo) => {
     lectorNfc.current?.abort()
     lectorNfc.current = null
-    setModo('boton')
+    setMensaje(null)
+    setModo(nuevo)
   }
 
   const conNfc = async () => {
@@ -113,11 +116,11 @@ export default function Escaner() {
 
   const escrito = codigo.trim()
   // Recorrido a mostrar: el dato más reciente entre el último escaneo y la lista (otra fuente pudo moverlo)
-  const codigoVisible = modo === 'nfc' ? actual?.paciente.codigo : !escrito && manilla
+  const codigoVisible = modo !== 'boton' ? actual?.paciente.codigo : !escrito && manilla
   const visible = [actual, ...pacientes].filter((r) => r && r.paciente.codigo === codigoVisible)
     .sort((a, b) => b.ultimo_registro - a.ultimo_registro)[0]
   const siguiente = visible?.pasos.find((p, i) => i > visible.pasos.findIndex((x) => x.estado === 'actual') && p.estado === 'pendiente')
-  const esNueva = modo === 'nfc' || (!escrito && manilla === NUEVA)
+  const esNueva = modo === 'nfc' || (modo === 'boton' && !escrito && manilla === NUEVA)
 
   return (
     <div className="escaner">
@@ -127,16 +130,30 @@ export default function Escaner() {
       </header>
 
       <div className="segmentado" role="group" aria-label="Forma de escanear">
-        <button className={modo === 'boton' ? 'activo' : ''} aria-pressed={modo === 'boton'} onClick={conBoton}>Simulación</button>
+        <button className={modo === 'boton' ? 'activo' : ''} aria-pressed={modo === 'boton'} onClick={() => sinNfc('boton')}>Simulación</button>
         <button className={modo === 'nfc' ? 'activo' : ''} aria-pressed={modo === 'nfc'} onClick={conNfc}>Tarjeta NFC</button>
+        <button className={modo === 'qr' ? 'activo' : ''} aria-pressed={modo === 'qr'} onClick={() => sinNfc('qr')}>Cámara QR</button>
       </div>
 
       <div className={`escaner-mensaje ${mensaje?.tipo || ''}`} role="status" aria-live="assertive">
-        <strong>{mensaje ? mensaje.texto : modo === 'nfc' ? 'Acerca la manilla al teléfono' : 'Listo para escanear'}</strong>
+        <strong>{mensaje ? mensaje.texto : modo === 'nfc' ? 'Acerca la manilla al teléfono' : modo === 'qr' ? 'Muestra el QR a la cámara' : 'Listo para escanear'}</strong>
         <span>{mensaje ? mensaje.detalle : 'Cada lectura lleva al paciente a su siguiente paso.'}</span>
       </div>
 
-      {modo === 'boton' ? (
+      {modo === 'qr' && (
+        <>
+          <CamaraQR onCodigo={(c) => alLeer.current(c)}
+            onError={(detalle) => setMensaje({ tipo: 'mal', texto: 'No se pudo leer el QR', detalle })} />
+          <label className="campo">Esta cámara está en
+            <select value={camara} onChange={(e) => { setCamara(e.target.value); setMensaje(null) }}>
+              <option value="">Se mueve con el paciente (siguiente paso)</option>
+              {Object.entries(LUGAR).map(([k, v]) => <option key={k} value={k}>Fija en {v}</option>)}
+            </select>
+          </label>
+        </>
+      )}
+
+      {modo === 'boton' && (
         <button className="escaner-boton" disabled={ocupado || (escrito !== '' && escrito.length < 4)}
           onClick={() => escanear(escrito || (manilla === NUEVA ? tarjetaSimulada() : manilla))}>
           ESCANEAR
@@ -145,7 +162,8 @@ export default function Escaner() {
               : siguiente ? `${manilla} pasa a ${LUGAR[siguiente.punto]}` : manilla}
           </span>
         </button>
-      ) : (
+      )}
+      {modo === 'nfc' && (
         <div className="escaner-boton escuchando">
           ACERCAR MANILLA
           <span>Pégala a la parte de atrás del teléfono</span>
@@ -155,6 +173,9 @@ export default function Escaner() {
       {visible && (
         <section className="escaner-ruta" aria-label="Recorrido del paciente">
           <strong>{visible.paciente.codigo} · {visible.paciente.nombre}</strong>
+          <p className="nota">
+            {visible.paciente.edad} años · {visible.paciente.ruta_nombre}{visible.paciente.cama && ` · Cama ${visible.paciente.cama}`}
+          </p>
           <ol>
             {visible.pasos.map((p) => <li key={p.punto} className={p.estado}>{LUGAR[p.punto]}</li>)}
           </ol>

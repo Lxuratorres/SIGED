@@ -400,7 +400,31 @@ def _ultimo_evento(db: Session, paciente: Paciente) -> EventoPaciente | None:
                      .order_by(EventoPaciente.fecha.desc(), EventoPaciente.id.desc()))
 
 
-def escanear(db: Session, tag: str, ruta: str) -> tuple[Paciente, EventoPaciente, bool, bool]:
+def _pasar_a(db: Session, paciente: Paciente, punto: str, fuente: str, lector: str) -> EventoPaciente:
+    """Registra el punto; si es Habitación y el paciente no tiene cama, le asigna la primera disponible."""
+    if punto == "HABITACION" and not cama_de(db, paciente):
+        cama = db.scalar(select(Cama).where(Cama.estado == "DISPONIBLE").order_by(Cama.codigo))
+        if not cama:
+            raise ValueError(f"{paciente.codigo} no puede pasar a Habitación: no hay camas disponibles")
+        asignar_cama(db, paciente, cama, fuente, lector)
+    else:
+        registrar_punto(db, paciente, punto, fuente, lector)
+    return _ultimo_evento(db, paciente)
+
+
+def leer_camara(db: Session, paciente: Paciente, punto: str, lector: str) -> tuple[EventoPaciente, bool]:
+    """Una cámara fija vio el QR del paciente. La cámara lo ve muchas veces, así que solo cuenta si
+    el paciente avanzó: verlo en un punto por el que ya pasó no lo devuelve."""
+    orden = RUTAS[paciente.ruta]
+    if punto not in orden:
+        raise ValueError(f"'{PUNTOS[punto]}' no hace parte de la ruta de {NOMBRES_RUTA[paciente.ruta]}")
+    ultimo = _ultimo_evento(db, paciente)
+    if ultimo and orden.index(punto) <= orden.index(ultimo.punto):
+        return ultimo, True
+    return _pasar_a(db, paciente, punto, "camara", lector), False
+
+
+def escanear(db: Session, tag: str, ruta: str, medio: str = "nfc") -> tuple[Paciente, EventoPaciente, bool, bool]:
     """Lee una manilla sin decir dónde: el paciente pasa al siguiente punto de su ruta.
 
     'tag' puede ser el código del paciente (P-0015) o el número de serie de una tarjeta. Una tarjeta
@@ -432,15 +456,7 @@ def escanear(db: Session, tag: str, ruta: str) -> tuple[Paciente, EventoPaciente
             db.add(Manilla(uid=uid, paciente_id=paciente.id))
         punto = siguiente_punto(ruta, None)
 
-    lector = f"MOVIL-{punto}"
-    if punto == "HABITACION" and not cama_de(db, paciente):
-        cama = db.scalar(select(Cama).where(Cama.estado == "DISPONIBLE").order_by(Cama.codigo))
-        if not cama:
-            raise ValueError(f"{paciente.codigo} no puede pasar a Habitación: no hay camas disponibles")
-        asignar_cama(db, paciente, cama, "nfc", lector)
-    else:
-        registrar_punto(db, paciente, punto, "nfc", lector)
-    return paciente, _ultimo_evento(db, paciente), nuevo, False
+    return paciente, _pasar_a(db, paciente, punto, medio, f"MOVIL-{punto}"), nuevo, False
 
 
 # ------------------------------------------------------------------ Simulador de captura automática

@@ -328,3 +328,15 @@ def test_escaner_no_avanza_si_la_manilla_se_lee_dos_veces_seguidas(cliente, monk
 def test_escaner_rechaza_codigo_inexistente_y_exige_sesion(cliente):
     assert escanear(cliente, "P-9999").status_code == 404
     assert TestClient(app).post("/api/lecturas", json={"tag": "SIN-SESION"}).status_code == 401
+
+
+def test_qr_movil_y_camara_fija(cliente, sin_espera):
+    codigo = escanear(cliente, "TARJETA-QR").json()["paciente"]["codigo"]
+    r = escanear(cliente, codigo, medio="qr").json()
+    assert r["registro"]["punto"] == "ADMISION" and r["ultima_fuente"] == "qr"
+    # La cámara fija dice dónde está el paciente; verlo otra vez, o en un punto anterior, no cambia nada
+    camara = lambda punto: escanear(cliente, codigo, lector=f"CAM-{punto}")
+    assert camara("QUIROFANO").json()["registro"] == {"punto": "QUIROFANO", "nuevo": False, "repetida": False}
+    for punto in ("QUIROFANO", "PORTERIA"):
+        assert camara(punto).json()["registro"] == {"punto": "QUIROFANO", "nuevo": False, "repetida": True}
+    assert camara("HABITACION").status_code == 409   # no es parte de su ruta
