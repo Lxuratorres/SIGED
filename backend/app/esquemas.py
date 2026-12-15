@@ -48,9 +48,13 @@ class AsignarReserva(BaseModel):
 
 
 class Lectura(BaseModel):
-    """Lectura automática de una antena RFID o BLE: qué manilla pasó por qué lector."""
-    tag: str = Field(examples=["P-0015"], description="Código de la manilla del paciente")
-    lector: str = Field(examples=["RFID-PORTERIA-01"])
+    """Lectura de una manilla. Con 'lector' es una antena fija, que siempre marca su propio punto.
+    Sin 'lector' es el escáner móvil: SIGED registra el siguiente punto de la ruta del paciente."""
+    tag: str = Field(min_length=4, max_length=64, examples=["P-0015"],
+                     description="Código del paciente o número de serie de la manilla o tarjeta NFC")
+    lector: str | None = Field(None, examples=["RFID-PORTERIA-01"])
+    ruta: Literal["hospitalizacion", "cirugia_ambulatoria"] = Field(
+        "cirugia_ambulatoria", description="Ruta del paciente si la manilla es nueva (solo escáner móvil)")
 
 
 class Prefactura(BaseModel):

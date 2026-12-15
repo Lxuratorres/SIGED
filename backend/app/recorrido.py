@@ -33,7 +33,7 @@ FUENTE_TIPICA = {
 }
 
 NOMBRES_FUENTE = {"rfid": "Antena RFID", "ble": "Baliza BLE", "hl7": "HIS (HL7 v2)", "fhir": "HIS (FHIR)",
-                  "manual": "Registro manual"}
+                  "nfc": "Escáner móvil (manilla)", "manual": "Registro manual"}
 
 # Antenas y balizas: en qué punto está instalada cada una
 LECTORES = {

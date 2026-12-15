@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { duracion } from '../tiempo.js'
 
 const FILTROS = [['', 'Todas las rutas'], ['hospitalizacion', 'Hospitalización'], ['cirugia_ambulatoria', 'Cirugía ambulatoria']]
-const ETIQUETA_FUENTE = { rfid: 'RFID', ble: 'BLE', hl7: 'HIS', fhir: 'HIS', manual: 'Manual' }
+const ETIQUETA_FUENTE = { rfid: 'RFID', ble: 'BLE', hl7: 'HIS', fhir: 'HIS', nfc: 'Manilla', manual: 'Manual' }
 
 // Fecha y hora local en el formato de HL7 v2 (AAAAMMDDHHMMSS)
 function marcaLocal() {
@@ -119,11 +119,23 @@ export default function Recorrido({ onCambio }) {
   const [recorridos, setRecorridos] = useState(null)
   const [auto, setAuto] = useState(false)
   const [aviso, setAviso] = useState('')
+  const [escaneado, setEscaneado] = useState(null) // última manilla leída: { id, fecha }
+  const vistos = useRef(null) // último registro conocido de cada paciente
 
-  const cargar = useCallback(() => api.recorridos(ruta).then(setRecorridos).catch(() => {}), [ruta])
+  const cargar = useCallback(() => api.recorridos().then((todos) => {
+    // Si el escáner registró algo desde la consulta anterior, ese paciente sube al primer lugar
+    const nuevos = todos.filter((r) => vistos.current && r.ultima_fuente === 'nfc'
+      && vistos.current.get(r.paciente.id) !== r.ultimo_registro)
+    if (nuevos.length) {
+      const r = nuevos.reduce((a, b) => (b.ultimo_registro > a.ultimo_registro ? b : a))
+      setEscaneado({ id: r.paciente.id, registro: r.ultimo_registro })
+    }
+    vistos.current = new Map(todos.map((r) => [r.paciente.id, r.ultimo_registro]))
+    setRecorridos(todos)
+  }).catch(() => {}), [])
   useEffect(() => {
     cargar()
-    const t = setInterval(cargar, 4000)
+    const t = setInterval(cargar, 1000) // el tablero refleja cada escaneo en cerca de un segundo
     return () => clearInterval(t)
   }, [cargar])
 
@@ -138,9 +150,12 @@ export default function Recorrido({ onCambio }) {
   }, [auto, ejecutar])
 
   if (!recorridos) return <p className="vacio">Cargando recorridos…</p>
-  const activos = recorridos.filter((r) => !r.terminado)
+  const deRuta = recorridos.filter((r) => !ruta || r.paciente.ruta === ruta)
+  const leido = recorridos.find((r) => r.paciente.id === escaneado?.id)
+  const lista = leido ? [leido, ...deRuta.filter((r) => r !== leido)] : deRuta
+  const activos = deRuta.filter((r) => !r.terminado)
   const tarde = activos.filter((r) => r.fuera_de_tiempo).length
-  const registros = recorridos.flatMap((r) => r.pasos.filter((p) => p.fecha))
+  const registros = deRuta.flatMap((r) => r.pasos.filter((p) => p.fecha))
   const automaticos = registros.length ? Math.round(100 * registros.filter((p) => p.fuente !== 'manual').length / registros.length) : 0
 
   return (
@@ -148,7 +163,7 @@ export default function Recorrido({ onCambio }) {
       <div className="kpis">
         <div className="kpi"><strong>{activos.length}</strong><span>Pacientes en la clínica</span></div>
         <div className={`kpi ${tarde ? 'malo' : ''}`}><strong>{tarde}</strong><span>Fuera del tiempo máximo</span></div>
-        <div className="kpi"><strong>{automaticos}%</strong><span>Registros automáticos (antenas e HIS)</span></div>
+        <div className="kpi"><strong>{automaticos}%</strong><span>Registros automáticos (manillas, antenas e HIS)</span></div>
       </div>
 
       <div className="barra">
@@ -158,6 +173,7 @@ export default function Recorrido({ onCambio }) {
           ))}
         </div>
         <div className="acciones">
+          <a className="abrir-escaner" href="#escaner">Abrir escáner</a>
           <button onClick={() => ejecutar(() => api.simularLlegada())}>+ Llegada a portería</button>
           <button onClick={() => ejecutar(() => api.simularSiguiente())}>Siguiente lectura</button>
           <label className="interruptor">
@@ -169,11 +185,11 @@ export default function Recorrido({ onCambio }) {
       {aviso && <div className="error">{aviso}</div>}
 
       <div className="recorridos">
-        {recorridos.map((r) => {
+        {lista.map((r) => {
           const pac = r.paciente
           const nombreMostrar = pac.nombre || pac.codigo
           return (
-            <article key={pac.id} className={`recorrido ${r.terminado ? 'terminado' : ''} ${r.fuera_de_tiempo ? 'tarde' : ''}`}>
+            <article key={r === leido ? `${pac.id}-${escaneado.registro}` : pac.id} className={`recorrido ${r === leido ? 'escaneado' : ''} ${r.terminado ? 'terminado' : ''} ${r.fuera_de_tiempo ? 'tarde' : ''}`}>
               <header>
                 <div>
                   <strong className="codigo">{nombreMostrar}</strong>
@@ -183,6 +199,7 @@ export default function Recorrido({ onCambio }) {
                     {pac.sexo && ` · ${pac.sexo === 'F' ? 'Mujer' : 'Hombre'}`}
                   </span>
                   <span className={`ruta ${pac.ruta}`}>{pac.ruta_nombre}</span>
+                  {r === leido && <span className="chip verde">Recién escaneado</span>}
                   {pac.cama && <span className="chip">Cama {pac.cama}</span>}
                 </div>
                 <div className="donde">

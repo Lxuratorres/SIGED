@@ -10,6 +10,7 @@ import Pronostico from './components/Pronostico.jsx'
 import Reservas from './components/Reservas.jsx'
 import Alertas from './components/Alertas.jsx'
 import Indicadores from './components/Indicadores.jsx'
+import Escaner from './components/Escaner.jsx'
 import Notificaciones from './components/Notificaciones.jsx'
 
 // El rol llega con la sesión (ver Login.jsx y backend/app/auth.py)
@@ -40,6 +41,7 @@ const PESTANAS = ['Recorrido del paciente', 'Mapa de camas', 'Cuellos de botella
 export default function App() {
   const [usuario, setUsuario] = useState(undefined) // undefined: comprobando · null: sin sesión
   const [aviso, setAviso] = useState('')
+  const [enEscaner, setEnEscaner] = useState(window.location.hash === '#escaner')
   const conSesion = useRef(false)
   conSesion.current = !!usuario
 
@@ -55,8 +57,16 @@ export default function App() {
     return () => window.removeEventListener('siged:sesion-vencida', vencida)
   }, [])
 
+  // El escáner tiene su propia dirección (/#escaner) para abrirlo directo en el celular
+  useEffect(() => {
+    const cambio = () => setEnEscaner(window.location.hash === '#escaner')
+    window.addEventListener('hashchange', cambio)
+    return () => window.removeEventListener('hashchange', cambio)
+  }, [])
+
   if (usuario === undefined) return null
   if (!usuario) return <Login aviso={aviso} onEntrar={(u) => { setAviso(''); setUsuario(u) }} />
+  if (enEscaner) return <Escaner />
   return <Tablero usuario={usuario} onSalir={() => setUsuario(null)} />
 }
 

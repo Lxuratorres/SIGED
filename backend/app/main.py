@@ -6,7 +6,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -263,8 +263,23 @@ def recorrido(paciente_id: int, db: Session = Depends(get_db)):
     return servicios.recorrido_paciente(db, _paciente(db, paciente_id))
 
 
-@app.post("/api/lecturas", tags=["Recorrido del paciente"], summary="Lectura automática de una antena RFID o baliza BLE")
-def lectura(l: Lectura, db: Session = Depends(get_db)):
+def _lectura_movil(db: Session, l: Lectura, siged_sesion: str | None) -> dict:
+    cuenta_actual(siged_sesion, db)   # el escáner lo usa una persona: exige haber iniciado sesión
+    try:
+        paciente, evento, nuevo, repetida = servicios.escanear(db, l.tag, l.ruta)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except (ValueError, TransicionInvalida) as e:
+        db.rollback()
+        raise HTTPException(409, str(e))
+    return {**servicios.recorrido_paciente(db, paciente),
+            "registro": {"punto": evento.punto, "nuevo": nuevo, "repetida": repetida}}
+
+
+@app.post("/api/lecturas", tags=["Recorrido del paciente"], summary="Lectura de una manilla: antena fija (con lector) o escáner móvil (sin lector)")
+def lectura(l: Lectura, siged_sesion: str | None = Cookie(None), db: Session = Depends(get_db)):
+    if l.lector is None:
+        return _lectura_movil(db, l, siged_sesion)
     if l.lector not in LECTORES:
         raise HTTPException(404, f"Lector desconocido: {l.lector}")
     paciente = db.scalar(select(Paciente).where(Paciente.codigo == l.tag))
