@@ -404,15 +404,15 @@ def test_si_no_contesta_responde_desde_las_alertas(cliente):
 class SpekoFalso:
     """Imita la API de Speko: cada elemento de 'guiones' es lo que dice la persona en un intento."""
 
-    def __init__(self, guiones, buzon=False):
-        self.guiones, self.buzon, self.marcadas = guiones, buzon, []
+    def __init__(self, guiones, buzon=False, fin=None):
+        self.guiones, self.buzon, self.marcadas, self.fin = guiones, buzon, [], fin or {}
 
     def __call__(self, metodo, ruta, **datos):
         if ruta == "/v1/sessions/phone":
             self.marcadas.append(datos)
             return {"sessionId": "s", "status": "dialing"}
         dicho = self.guiones[len(self.marcadas) - 1]
-        return {"ended_at": "x", "report": {"voicemail": {"detected": self.buzon}},
+        return {"ended_at": "x", **self.fin, "report": {"voicemail": {"detected": self.buzon}},
                 "transcript": {"entries": [{"source": "agent", "text": "Hola"}] + [{"source": "user", "text": t} for t in dicho]}}
 
 
@@ -438,6 +438,24 @@ def test_llamada_real(cliente, monkeypatch, guiones, buzon, intentos, fase, marc
     assert s["fase"] == fase and len(falso.marcadas) == marcadas
     assert falso.marcadas[0]["firstMessage"] == ll["pregunta"]
     assert alerta_facturacion(cliente)["espera_respuesta"] == (fase == "pendiente")
+
+
+@pytest.mark.parametrize("motivo, fase", [
+    ("sip_carrier_rejected", "error"), ("provider_failed", "error"), ("sip_busy", "pendiente"), ("sip_declined", "pendiente"),
+])
+def test_llamada_real_fallida(cliente, monkeypatch, motivo, fase):
+    """Una falla de la línea se muestra como error; no se le atribuye al encargado."""
+    falso = SpekoFalso([[]], fin={"status": "failed", "end_reason": motivo})
+    for nombre, valor in {"api": falso, "SPEKO_API_KEY": "k", "SPEKO_TELEFONO": "+573000000000", "CADA_SEG": 0}.items():
+        monkeypatch.setattr(speko, nombre, valor)
+    cliente.post("/api/llamadas/ajustes", json={"intentos": 1})
+    ll = cliente.post(f"/api/alertas/{alerta_facturacion(cliente)['id']}/llamada?real=true").json()
+    for _ in range(200):
+        s = cliente.get(f"/api/llamadas/{ll['id']}/seguimiento").json()
+        if s["fase"] not in ("marcando", "en_llamada"):
+            break
+        time.sleep(0.02)
+    assert s["fase"] == fase and bool(s["error"]) == (fase == "error")
 
 
 def test_llamada_real_sin_configurar(cliente):
