@@ -102,7 +102,7 @@ python simulation/simulacion_camas.py
 
 Cada persona entra con su correo y su contraseña. SIGED reconoce su rol y muestra solo las secciones de su área; el servidor también valida qué puede registrar cada rol.
 
-El prototipo incluye una cuenta de demostración por rol, que se puede elegir desde la pantalla de inicio de sesión. La contraseña se configura con `CLAVE_DEMO` (ver `.env.example`).
+El prototipo incluye una cuenta de demostración por rol, definidas en `backend/app/auth.py`. La contraseña se configura con `CLAVE_DEMO` (ver `.env.example`).
 
 ## Cómo usar la demostración
 

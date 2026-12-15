@@ -22,7 +22,6 @@ export const api = {
   login: (correo, clave) => post('/auth/login', { correo, clave }),
   yo: () => pedir('/auth/yo'),
   salir: () => post('/auth/salir', {}),
-  cuentasDemo: () => pedir('/auth/cuentas-demo'),
   camas: () => pedir('/camas'),
   historial: (id) => pedir(`/camas/${id}/historial`),
   cambiarEstado: (id, cuerpo) => post(`/camas/${id}/estado`, cuerpo),

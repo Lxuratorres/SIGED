@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { api } from '../api.js'
-import { ROLES } from '../App.jsx'
 import Logo from './Logo.jsx'
 
 // El mismo trazo del recorrido del paciente, como presentación de SIGED
@@ -17,10 +16,7 @@ export default function Login({ aviso, onEntrar }) {
   const [verClave, setVerClave] = useState(false)
   const [error, setError] = useState('')
   const [enviando, setEnviando] = useState(false)
-  const [cuentas, setCuentas] = useState([])
   const campoClave = useRef(null)
-
-  useEffect(() => { api.cuentasDemo().then(setCuentas).catch(() => {}) }, [])
 
   const entrar = async (e) => {
     e.preventDefault()
@@ -39,8 +35,6 @@ export default function Login({ aviso, onEntrar }) {
       }
     }
   }
-
-  const elegir = (c) => { setCorreo(c.correo); setError(''); campoClave.current?.focus() }
 
   return (
     <main className="login">
@@ -79,20 +73,6 @@ export default function Login({ aviso, onEntrar }) {
             </div>
             <button className="primario grande" disabled={enviando}>{enviando ? 'Entrando…' : 'Entrar'}</button>
           </form>
-
-          {cuentas.length > 0 && (
-            <div className="login-demo">
-              <span className="nota">Cuentas de demostración: elige un rol para llenar el correo</span>
-              <div className="login-roles">
-                {cuentas.map((c) => (
-                  <button key={c.correo} type="button" className={c.correo === correo ? 'activa' : ''}
-                    aria-pressed={c.correo === correo} title={c.correo} onClick={() => elegir(c)}>
-                    {ROLES[c.rol]}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </section>
       </div>
       <footer className="pie">Prototipo con pacientes ficticios y datos de demostración · Desarrollado por CODNOVA</footer>

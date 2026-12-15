@@ -113,8 +113,3 @@ def salir(respuesta: Response, siged_sesion: str | None = Cookie(None), db: Sess
         db.commit()
     respuesta.delete_cookie(COOKIE)
     return {"ok": True}
-
-
-@router.get("/cuentas-demo", summary="Correos de demostración (vacío si CUENTAS_DEMO=0)")
-def cuentas_demo():
-    return [{"correo": correo, "rol": rol} for correo, _, rol in CUENTAS] if CUENTAS_DEMO else []
