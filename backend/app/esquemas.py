@@ -58,6 +58,10 @@ class Lectura(BaseModel):
         "cirugia_ambulatoria", description="Ruta del paciente si la manilla es nueva (solo escáner móvil)")
 
 
+class AjusteLlamadas(BaseModel):
+    intentos: int = Field(ge=1, le=5, description="Veces que se llama antes de escribir por Telegram")
+
+
 class RespuestaLlamada(BaseModel):
     respuesta: str = Field(min_length=2, max_length=1000, pattern=r"\S", examples=["Falta la autorización de la EPS"])
 

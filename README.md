@@ -138,6 +138,8 @@ En **Alertas**, Coordinación puede tocar **Llamar al encargado**. SIGED pregunt
 
 En esta versión la llamada es **simulada**: no marca a ningún teléfono ni tiene costo, la voz es la del navegador y el encargado responde hablando por el micrófono (Chrome o Edge, con internet; el navegador envía ese audio a su servicio de reconocimiento de voz). Las causas se reconocen por palabras clave (`backend/app/llamadas.py`). La pregunta menciona la cama y la tarea, nunca al paciente.
 
+**Si no contesta**, se asume que está ocupado: se le escribe por Telegram. En **Alertas**, Coordinación elige cuántas veces llamar antes de escribirle (de 1 a 5; por defecto, 1). En la simulación, cada intento espera 8 segundos a que alguien toque **Contestar**.
+
 **Si no puede hablar**, lo dice ("no puedo hablar") o toca **No puedo hablar ahora**, y el bot de Telegram le envía la pregunta para que escriba cuando tenga tiempo. Para activarlo:
 
 1. En Telegram, hablar con **@BotFather**, enviar `/newbot` y copiar el token.

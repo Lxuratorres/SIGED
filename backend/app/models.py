@@ -125,6 +125,14 @@ class Llamada(Base):
     causa: Mapped[str | None] = mapped_column(String(30), nullable=True)    # clave en llamadas.CAUSAS
 
 
+class Ajuste(Base):
+    """Ajustes que se cambian desde el tablero."""
+    __tablename__ = "ajustes"
+
+    clave: Mapped[str] = mapped_column(String(40), primary_key=True)
+    valor: Mapped[int] = mapped_column(Integer)
+
+
 class ChatTelegram(Base):
     """Telegram que conectó cada cuenta."""
     __tablename__ = "chats_telegram"

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { ROLES } from '../App.jsx'
 
-const TIMBRE_MS = 2500
+const TIMBRE_MS = 8000 // tiempo para contestar antes de contar un intento perdido
+const PAUSA_MS = 1500
 const VELOCIDAD = 1.2 // 1 es la velocidad normal de la voz
 // Frases con las que el encargado avisa que no puede hablar ahora
 const NO_PUEDE = /\bno (te |le )?puedo (hablar|atender|contestar|responder)|\b(ahora|ahorita) no puedo|ll[aá]ma(me|r)? (m[aá]s tarde|despu[eé]s|luego)/i
@@ -27,6 +28,8 @@ const callar = () => window.speechSynthesis?.cancel()
 /** Llamada simulada al encargado del área. No marca a ningún teléfono. */
 export default function Llamada({ alerta, onCerrar, onRegistrada }) {
   const [paso, setPaso] = useState('timbrando') // timbrando · hablando · terminada
+  const [intento, setIntento] = useState(1)
+  const [enPausa, setEnPausa] = useState(false) // entre un intento y el siguiente
   const [llamada, setLlamada] = useState(null)
   const [oido, setOido] = useState('') // lo que se va entendiendo mientras habla
   const [escuchando, setEscuchando] = useState(false)
@@ -36,19 +39,34 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
   const [enviando, setEnviando] = useState(false)
   const ventana = useRef(null)
   const microfono = useRef(null)
+  const cerrada = useRef(false)
 
   useEffect(() => {
-    let cerrada = false
-    let reloj
+    cerrada.current = false
     ventana.current.showModal()
     window.speechSynthesis?.getVoices() // algunos navegadores cargan las voces al pedirlas
     api.llamar(alerta.id).then((ll) => {
-      if (cerrada) return
+      if (cerrada.current) return
       setLlamada(ll)
-      reloj = setTimeout(() => { setPaso('hablando'); decir(ll.pregunta, () => { if (!cerrada) escuchar(ll) }) }, TIMBRE_MS)
     }).catch((e) => setError(e.message))
-    return () => { cerrada = true; clearTimeout(reloj); callar(); microfono.current?.abort() }
+    return () => { cerrada.current = true; callar(); microfono.current?.abort() }
   }, [alerta.id])
+
+  // Si nadie contesta, se llama otra vez hasta completar los intentos y después se escribe por Telegram
+  useEffect(() => {
+    if (!llamada || paso !== 'timbrando') return undefined
+    const reloj = setTimeout(() => {
+      if (enPausa) { setEnPausa(false); setIntento(intento + 1) }
+      else if (intento < llamada.intentos) setEnPausa(true)
+      else { setPaso('sin-respuesta'); aTelegram(llamada, false) }
+    }, enPausa ? PAUSA_MS : TIMBRE_MS)
+    return () => clearTimeout(reloj)
+  }, [llamada, paso, intento, enPausa])
+
+  const contestar = () => {
+    setPaso('hablando')
+    decir(llamada.pregunta, () => { if (!cerrada.current) escuchar(llamada) })
+  }
 
   // Abre el micrófono. Cuando la persona deja de hablar, su respuesta se guarda sola.
   const escuchar = (ll) => {
@@ -98,7 +116,7 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
     } catch (err) { setError(err.message) } finally { setEnviando(false) }
   }
 
-  const aTelegram = async (ll) => {
+  const aTelegram = async (ll, enLinea = true) => {
     const mic = microfono.current
     microfono.current = null
     mic?.abort()
@@ -108,9 +126,11 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
     setError('')
     try {
       const r = await api.llamadaATelegram(ll.id)
-      decir(r.despedida)
+      if (enLinea) {
+        decir(r.despedida)
+        setPaso('terminada')
+      }
       setPorTelegram(r.despedida)
-      setPaso('terminada')
       onRegistrada()
     } catch (err) { setError(err.message) } finally { setEnviando(false) }
   }
@@ -121,11 +141,16 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
         <span className="chip">Llamada simulada</span>
         <strong>{llamada?.encargado || ROLES[alerta.responsable]}</strong>
         <span>{llamada?.encargado ? `${ROLES[alerta.responsable]} · ` : ''}Cama {alerta.cama}</span>
-        <span role="status">{paso === 'timbrando' ? 'Llamando…' : paso === 'hablando' ? 'En llamada' : 'Llamada terminada'}</span>
+        <span role="status">{paso === 'timbrando' ? (enPausa ? 'No contestó. Llamando otra vez…' : `Llamando… intento ${intento} de ${llamada?.intentos || 1}`) : paso === 'sin-respuesta' ? 'No contestó' : paso === 'hablando' ? 'En llamada' : 'Llamada terminada'}</span>
       </header>
       {error && <div className="error" role="alert">{error}</div>}
 
-      {paso !== 'timbrando' && (
+      {paso === 'timbrando' && llamada && !enPausa && <button className="contestar" onClick={contestar}>Contestar</button>}
+      {paso === 'sin-respuesta' && !error && (
+        <p className="nota">{porTelegram ? 'Le enviamos la pregunta por Telegram para que responda cuando tenga tiempo.' : 'Enviando la pregunta por Telegram…'}</p>
+      )}
+
+      {['hablando', 'terminada'].includes(paso) && (
         <div className="dialogo">
           <p className="ia"><b>SIGED</b>{llamada.pregunta}</p>
           {resultado && <p className="area"><b>Encargado</b>{resultado.respuesta}</p>}
@@ -148,7 +173,7 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
       )}
 
       {resultado && <Causa llamada={resultado} />}
-      <button className="colgar" onClick={() => ventana.current.close()}>{paso === 'terminada' ? 'Cerrar' : 'Colgar'}</button>
+      <button className="colgar" onClick={() => ventana.current.close()}>{['terminada', 'sin-respuesta'].includes(paso) ? 'Cerrar' : 'Colgar'}</button>
     </dialog>
   )
 }
