@@ -3,7 +3,7 @@ import { api } from '../api.js'
 import { ROLES } from '../App.jsx'
 
 const TIMBRE_MS = 2500
-const VELOCIDAD = 1.25 // 1 es la velocidad normal de la voz
+const VELOCIDAD = 1.2 // 1 es la velocidad normal de la voz
 // Frases con las que el encargado avisa que no puede hablar ahora
 const NO_PUEDE = /\bno (te |le )?puedo (hablar|atender|contestar|responder)|\b(ahora|ahorita) no puedo|ll[aá]ma(me|r)? (m[aá]s tarde|despu[eé]s|luego)/i
 const Reconocedor = window.SpeechRecognition || window.webkitSpeechRecognition
