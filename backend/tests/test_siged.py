@@ -13,6 +13,7 @@ from app.auth import CUENTAS
 from app.config import CLAVE_DEMO
 from app.db import SessionLocal
 from app.estados import TransicionInvalida, validar_transicion
+from app import telegram
 from app.llamadas import clasificar
 from app.main import app
 from app.models import Cama
@@ -375,3 +376,38 @@ def test_llamada_al_encargado(cliente):
     assert cliente.post(f"/api/llamadas/{ll['id']}/respuesta", json={"respuesta": "otra vez"}).status_code == 409
     assert buscar()["llamada"]["causa"] == r["causa"]
     assert cliente.get("/api/llamadas/causas").json()[0]["veces"] == 1
+
+
+def test_si_no_puede_hablar_responde_por_telegram(cliente, monkeypatch):
+    enviados = []
+
+    def api_falsa(metodo, **datos):
+        enviados.append(datos)
+        return {"username": "siged_bot", "message_id": 100 + len(enviados)}
+
+    def llega(texto, chat=555, **extra):
+        with SessionLocal() as db:
+            telegram.recibir(db, {"chat": {"id": chat, "type": "private"}, "text": texto, **extra})
+
+    alerta = next(a for a in cliente.get("/api/alertas").json() if a["responsable"] == "facturacion")
+    ll = cliente.post(f"/api/alertas/{alerta['id']}/llamada").json()
+    pasar = lambda: cliente.post(f"/api/llamadas/{ll['id']}/telegram")
+    estado = lambda: next(a for a in cliente.get("/api/alertas").json() if a["id"] == alerta["id"])
+    assert pasar().status_code == 409   # sin bot configurado no se promete un mensaje
+    monkeypatch.setattr(telegram, "TELEGRAM_BOT_TOKEN", "prueba")
+    monkeypatch.setattr(telegram, "api", api_falsa)
+    assert "no ha conectado" in pasar().json()["detail"]
+
+    llega("/start inventado")
+    facturacion = cliente.como("facturacion")
+    assert not facturacion.get("/api/telegram").json()["conectado"]
+    llega("/start " + facturacion.post("/api/telegram/enlace").json()["url"].split("start=")[1])
+    assert facturacion.get("/api/telegram").json()["conectado"]
+
+    assert pasar().status_code == 200 and estado()["espera_telegram"]
+    assert alerta["cama"] in enviados[-1]["text"] and "P-0" not in enviados[-1]["text"]
+    llega("Falta la firma", chat=999)   # otro chat no puede responder
+    assert estado()["espera_telegram"]
+    llega("El médico no ha firmado la epicrisis")
+    assert not estado()["espera_telegram"]
+    assert estado()["llamada"]["causa"] == "Documentos o firmas incompletos"

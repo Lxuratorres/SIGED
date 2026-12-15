@@ -20,6 +20,7 @@ export default function Alertas({ alertas, usuario, onCambio }) {
           <div><strong>Cama {a.cama}</strong> · {a.estado}</div>
           <p>{a.mensaje}</p>
           {a.llamada && <Causa llamada={a.llamada} />}
+          {a.espera_telegram && <p className="nota">El encargado no podía hablar. Esperando su respuesta por Telegram.</p>}
           <div className="alerta-pie">
             <span className="nota">Responsable: {ROLES[a.responsable] || a.responsable} · desde {fechaCorta(a.creada)}</span>
             {a.escalada && <span className="chip rojo">Escalada a Coordinación</span>}

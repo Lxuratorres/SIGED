@@ -136,7 +136,14 @@ En el piloto, el alta médica y la facturación deben llegar del HIS y no de un 
 
 En **Alertas**, Coordinación puede tocar **Llamar al encargado**. SIGED pregunta qué está pasando, guarda la respuesta, reconoce la causa y muestra una recomendación. Abajo quedan las causas más repetidas por paso.
 
-En esta versión la llamada es **simulada**: no marca a ningún teléfono ni tiene costo, la voz es la del navegador y la respuesta se escribe. Las causas se reconocen por palabras clave (`backend/app/llamadas.py`). La pregunta menciona la cama y la tarea, nunca al paciente.
+En esta versión la llamada es **simulada**: no marca a ningún teléfono ni tiene costo, la voz es la del navegador y el encargado responde hablando por el micrófono (Chrome o Edge, con internet; el navegador envía ese audio a su servicio de reconocimiento de voz). Las causas se reconocen por palabras clave (`backend/app/llamadas.py`). La pregunta menciona la cama y la tarea, nunca al paciente.
+
+**Si no puede hablar**, lo dice ("no puedo hablar") o toca **No puedo hablar ahora**, y el bot de Telegram le envía la pregunta para que escriba cuando tenga tiempo. Para activarlo:
+
+1. En Telegram, hablar con **@BotFather**, enviar `/newbot` y copiar el token.
+2. Crear el archivo `backend/.env` con una sola línea: `TELEGRAM_BOT_TOKEN=` seguido del token. Ese archivo no se sube a GitHub. (Con Docker, la línea va en el `.env` de la carpeta principal.)
+3. Iniciar el backend con `uvicorn app.main:app --reload --env-file .env`.
+4. Entrar a SIGED con la cuenta del área (por ejemplo, Facturación), tocar la campana y **Conectar mi Telegram**. Después de correr `seed.py` hay que conectarlo otra vez.
 
 ## Enviar un mensaje HL7 v2 desde la terminal
 

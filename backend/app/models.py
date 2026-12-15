@@ -125,6 +125,23 @@ class Llamada(Base):
     causa: Mapped[str | None] = mapped_column(String(30), nullable=True)    # clave en llamadas.CAUSAS
 
 
+class ChatTelegram(Base):
+    """Telegram que conectó cada cuenta."""
+    __tablename__ = "chats_telegram"
+
+    cuenta_id: Mapped[int] = mapped_column(ForeignKey("cuentas.id"), primary_key=True)
+    chat_id: Mapped[str] = mapped_column(String(30))
+
+
+class SolicitudTelegram(Base):
+    """Llamada que pasó a Telegram porque el encargado no podía hablar."""
+    __tablename__ = "solicitudes_telegram"
+
+    llamada_id: Mapped[int] = mapped_column(ForeignKey("llamadas.id"), primary_key=True)
+    chat_id: Mapped[str] = mapped_column(String(30))
+    mensaje_id: Mapped[int] = mapped_column(Integer)   # para saber a qué pregunta responde
+
+
 class Reserva(Base):
     """Reserva tipo hotel para un paciente que va a llegar: cirugía programada, traslado de UCI,
     remisión o ingreso desde urgencias. Puede reservar solo la cama o el quirófano y la cama."""

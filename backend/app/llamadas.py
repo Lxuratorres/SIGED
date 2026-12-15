@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .config import DEMO_TIME_FACTOR
 from .estados import NOMBRES, SLA
-from .models import Alerta, Cama, Cuenta, Llamada
+from .models import Alerta, Cama, Cuenta, Llamada, SolicitudTelegram
 
 # clave -> (causa, palabras que la delatan por su comienzo, sin tildes, recomendación)
 CAUSAS = {
@@ -52,20 +52,23 @@ def _tiempo_hablado(minutos: float) -> str:
     return " y ".join(partes)
 
 
+def pregunta(db: Session, alerta: Alerta) -> str:
+    cama = db.get(Cama, alerta.cama_id)
+    minutos = (datetime.now() - cama.estado_desde).total_seconds() / 60 * DEMO_TIME_FACTOR
+    return (f"Hola, soy el asistente virtual de SIGED. La cama {cama.codigo} lleva {_tiempo_hablado(minutos)} "
+            f"en {NOMBRES[alerta.estado]}. Está pendiente {SLA[alerta.estado]['tarea']}. ¿Qué está pasando?")
+
+
 def iniciar(db: Session, alerta: Alerta, usuario: str) -> dict:
     if alerta.resuelta:
         raise ValueError("Esta alerta ya se resolvió")
-    cama = db.get(Cama, alerta.cama_id)
     encargado = db.scalar(select(Cuenta).where(Cuenta.rol == alerta.rol_responsable, Cuenta.activa))
-    minutos = (datetime.now() - cama.estado_desde).total_seconds() / 60 * DEMO_TIME_FACTOR
     llamada = Llamada(alerta_id=alerta.id, estado_cama=alerta.estado, usuario=usuario)
     db.add(llamada)
     db.commit()
     return {
-        "id": llamada.id, "encargado": encargado.nombre if encargado else "", "rol": alerta.rol_responsable,
-        "pregunta": f"Hola, soy el asistente virtual de SIGED. La cama {cama.codigo} lleva "
-                    f"{_tiempo_hablado(minutos)} en {NOMBRES[alerta.estado]}. "
-                    f"Está pendiente {SLA[alerta.estado]['tarea']}. ¿Qué está pasando?",
+        "id": llamada.id, "pregunta": pregunta(db, alerta),
+        "encargado": encargado.nombre if encargado else "", "rol": alerta.rol_responsable,
     }
 
 
@@ -88,6 +91,12 @@ def ultima(db: Session, alerta: Alerta) -> dict | None:
     llamada = db.scalar(select(Llamada).where(Llamada.alerta_id == alerta.id, Llamada.fin.is_not(None))
                         .order_by(Llamada.id.desc()))
     return info(llamada) if llamada else None
+
+
+def espera_telegram(db: Session, alerta: Alerta) -> bool:
+    """La última llamada quedó pendiente de respuesta por Telegram."""
+    llamada = db.scalar(select(Llamada).where(Llamada.alerta_id == alerta.id).order_by(Llamada.id.desc()))
+    return bool(llamada and not llamada.fin and db.get(SolicitudTelegram, llamada.id))
 
 
 def resumen(db: Session) -> list[dict]:

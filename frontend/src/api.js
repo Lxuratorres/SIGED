@@ -38,6 +38,9 @@ export const api = {
   alertaVista: (id) => post(`/alertas/${id}/vista`, {}),
   llamar: (alertaId) => post(`/alertas/${alertaId}/llamada`, {}),
   responderLlamada: (id, respuesta) => post(`/llamadas/${id}/respuesta`, { respuesta }),
+  llamadaATelegram: (id) => post(`/llamadas/${id}/telegram`, {}),
+  telegram: () => pedir('/telegram'),
+  enlaceTelegram: () => post('/telegram/enlace', {}),
   causasLlamadas: () => pedir('/llamadas/causas'),
   indicadores: () => pedir('/indicadores'),
   // Recorrido del paciente y captura automática

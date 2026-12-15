@@ -439,3 +439,7 @@ button.escaner-boton:active:not(:disabled) { transform: scale(.98); }
 .llamada .botones button { font-size: 13px; padding: 7px 12px; }
 .colgar { width: 100%; margin-top: 12px; border-radius: 999px; }
 @media (prefers-reduced-motion: reduce) { .llamada header.timbrando { animation: none; } }
+.hablar p { margin: 0 0 12px; padding: 14px; border-radius: 14px; background: #f3f7f8; text-align: center; font-size: 15px; min-height: 50px; }
+.hablar p.escuchando { background: var(--verde-suave); color: #156443; font-weight: 600; }
+.hablar .botones button { flex: 1; }
+.activar-telegram { display: block; text-align: center; margin-bottom: 10px; padding: 10px; background: var(--primario-osc); color: #fff; border-radius: 999px; font-weight: 600; text-decoration: none; }
