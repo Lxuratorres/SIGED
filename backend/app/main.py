@@ -6,21 +6,22 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import servicios
+from .auth import cuenta_actual, router as auth_router, solo
 from .config import CORS_ORIGINS, SLA_CHECK_SECONDS
 from .db import Base, SessionLocal, engine, get_db
 from .catalogos import MEDICOS, PREFIJO_RESERVA, RECURSOS, TIPOS_RESERVA
 from .esquemas import (AsignarReserva, CambioEstado, Evolucion, Ingreso, Lectura, NuevaReserva, Prefactura,
-                       SimularLlegada, SimularPaso, Usuario)
+                       SimularLlegada, SimularPaso)
 from .estados import NOMBRES, SLA, TRANSICIONES, ROL_QUE_REGISTRA, TransicionInvalida
 from .fhir import router as fhir_router
 from .hl7v2 import router as hl7_router
-from .models import Alerta, Cama, EventoCama, Paciente, Reserva
+from .models import Alerta, Cama, Cuenta, EventoCama, Paciente, Reserva
 from .recorrido import LECTORES, NOMBRES_FUENTE, NOMBRES_RUTA, PUNTOS, RUTAS, SLA_PUNTO
 
 logging.basicConfig(level=logging.INFO)
@@ -44,9 +45,15 @@ async def ciclo_vida(app: FastAPI):
 
 app = FastAPI(title="SIGED API", version="0.2.0", lifespan=ciclo_vida,
               description="Trazabilidad del paciente y gestión de camas – prototipo para Clínica Medihelp")
-app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True,
+                   allow_methods=["*"], allow_headers=["*"])
 app.include_router(fhir_router, prefix="/api")
 app.include_router(hl7_router, prefix="/api")
+app.include_router(auth_router)
+
+# Todo lo que usa el tablero exige haber iniciado sesión. Quedan fuera la salud del servicio y las
+# entradas automáticas (antenas, HL7 y FHIR), que envían equipos y no personas.
+tablero = APIRouter(dependencies=[Depends(cuenta_actual)])
 
 
 def _cama(db: Session, cama_id: int) -> Cama:
@@ -88,27 +95,28 @@ def salud():
     return {"estado": "ok"}
 
 
-@app.get("/api/estados", tags=["General"], summary="Estados, transiciones y tiempos máximos")
+@tablero.get("/api/estados", tags=["General"], summary="Estados, transiciones y tiempos máximos")
 def estados():
     return {"nombres": NOMBRES, "transiciones": TRANSICIONES, "roles": ROL_QUE_REGISTRA, "sla": SLA}
 
 
-@app.get("/api/camas", tags=["Camas"])
+@tablero.get("/api/camas", tags=["Camas"])
 def listar_camas(db: Session = Depends(get_db)):
     return [_cama_json(c) for c in db.scalars(select(Cama).order_by(Cama.codigo))]
 
 
-@app.post("/api/camas/{cama_id}/estado", tags=["Camas"], summary="Cambiar el estado de una cama (un toque)")
-def cambiar_estado(cama_id: int, cambio: CambioEstado, db: Session = Depends(get_db)):
+@tablero.post("/api/camas/{cama_id}/estado", tags=["Camas"], summary="Cambiar el estado de una cama (un toque)")
+def cambiar_estado(cama_id: int, cambio: CambioEstado, cuenta: Cuenta = Depends(cuenta_actual),
+                   db: Session = Depends(get_db)):
     cama = _cama(db, cama_id)
     try:
-        servicios.transicionar(db, cama, cambio.estado_nuevo, cambio.usuario, cambio.rol, cambio.nota)
+        servicios.transicionar(db, cama, cambio.estado_nuevo, cuenta.correo, cuenta.rol, cambio.nota)
     except TransicionInvalida as e:
         raise HTTPException(409, str(e))
     return _cama_json(cama)
 
 
-@app.get("/api/camas/{cama_id}/historial", tags=["Camas"], summary="Trazabilidad de la cama")
+@tablero.get("/api/camas/{cama_id}/historial", tags=["Camas"], summary="Trazabilidad de la cama")
 def historial(cama_id: int, db: Session = Depends(get_db)):
     _cama(db, cama_id)
     eventos = db.scalars(select(EventoCama).where(EventoCama.cama_id == cama_id).order_by(EventoCama.fecha.desc()))
@@ -116,18 +124,19 @@ def historial(cama_id: int, db: Session = Depends(get_db)):
              "a": NOMBRES[e.estado_nuevo], "usuario": e.usuario, "rol": e.rol, "nota": e.nota} for e in eventos]
 
 
-@app.post("/api/camas/{cama_id}/ingreso", tags=["Pacientes"], summary="Admitir un paciente y predecir su estancia")
-def ingresar(cama_id: int, datos: Ingreso, db: Session = Depends(get_db)):
+@tablero.post("/api/camas/{cama_id}/ingreso", tags=["Pacientes"], summary="Admitir un paciente y predecir su estancia")
+def ingresar(cama_id: int, datos: Ingreso, cuenta: Cuenta = Depends(cuenta_actual),
+             db: Session = Depends(get_db)):
     cama = _cama(db, cama_id)
     try:
-        p = servicios.admitir(db, cama, datos.model_dump(exclude={"usuario", "rol"}), datos.usuario, datos.rol)
+        p = servicios.admitir(db, cama, datos.model_dump(), cuenta.correo, cuenta.rol)
     except TransicionInvalida as e:
         raise HTTPException(409, str(e))
     return {"paciente": p.codigo, "prediccion": servicios.info_prediccion(p)}
 
 
-@app.post("/api/pacientes/{paciente_id}/evolucion", tags=["Pacientes"],
-          summary="Evolución diaria del médico: actualiza la predicción")
+@tablero.post("/api/pacientes/{paciente_id}/evolucion", tags=["Pacientes"],
+              summary="Evolución diaria del médico: actualiza la predicción", dependencies=[Depends(solo("medico"))])
 def evolucion(paciente_id: int, ev: Evolucion, db: Session = Depends(get_db)):
     p = db.get(Paciente, paciente_id)
     if not p:
@@ -136,12 +145,12 @@ def evolucion(paciente_id: int, ev: Evolucion, db: Session = Depends(get_db)):
     return servicios.info_prediccion(p)
 
 
-@app.get("/api/pronostico", tags=["Pronóstico"], summary="Camas que se liberan vs. demanda (24 y 48 h)")
+@tablero.get("/api/pronostico", tags=["Pronóstico"], summary="Camas que se liberan vs. demanda (24 y 48 h)")
 def pronostico(db: Session = Depends(get_db)):
     return [servicios.pronostico(db, 24), servicios.pronostico(db, 48)]
 
 
-@app.get("/api/reservas", tags=["Reservas"])
+@tablero.get("/api/reservas", tags=["Reservas"])
 def listar_reservas(db: Session = Depends(get_db)):
     reservas = db.scalars(select(Reserva).order_by(Reserva.fecha_requerida))
     return [{"id": r.id, "tipo": r.tipo, "tipo_nombre": TIPOS_RESERVA.get(r.tipo, r.tipo),
@@ -152,12 +161,12 @@ def listar_reservas(db: Session = Depends(get_db)):
              "cama": db.get(Cama, r.cama_id).codigo if r.cama_id else None} for r in reservas]
 
 
-@app.get("/api/reservas/catalogos", tags=["Reservas"], summary="Tipos de reserva, qué se reserva y médicos")
+@tablero.get("/api/reservas/catalogos", tags=["Reservas"], summary="Tipos de reserva, qué se reserva y médicos")
 def catalogos_reservas():
     return {"tipos": TIPOS_RESERVA, "recursos": RECURSOS, "medicos": MEDICOS}
 
 
-@app.post("/api/reservas", tags=["Reservas"])
+@tablero.post("/api/reservas", tags=["Reservas"], dependencies=[Depends(solo("coordinacion", "admisiones"))])
 def crear_reserva(r: NuevaReserva, db: Session = Depends(get_db)):
     datos = r.model_dump()
     if not datos["referencia"].strip():
@@ -169,13 +178,14 @@ def crear_reserva(r: NuevaReserva, db: Session = Depends(get_db)):
     return {"id": reserva.id, "referencia": reserva.referencia}
 
 
-@app.post("/api/reservas/{reserva_id}/asignar", tags=["Reservas"], summary="Asignar una cama disponible")
-def asignar(reserva_id: int, u: AsignarReserva, db: Session = Depends(get_db)):
+@tablero.post("/api/reservas/{reserva_id}/asignar", tags=["Reservas"], summary="Asignar una cama disponible")
+def asignar(reserva_id: int, u: AsignarReserva, cuenta: Cuenta = Depends(cuenta_actual),
+            db: Session = Depends(get_db)):
     reserva = db.get(Reserva, reserva_id)
     if not reserva or reserva.estado != "pendiente":
         raise HTTPException(404, "Reserva no encontrada o ya asignada")
     try:
-        servicios.asignar_reserva(db, reserva, u.usuario, u.rol, u.cama_id)
+        servicios.asignar_reserva(db, reserva, cuenta.correo, cuenta.rol, u.cama_id)
     except (ValueError, TransicionInvalida) as e:
         raise HTTPException(409, str(e))
     return {"reserva": reserva.id, "cama": db.get(Cama, reserva.cama_id).codigo}
@@ -191,7 +201,7 @@ def _alerta_json(db: Session, a: Alerta) -> dict:
             "escalada": a.escalada is not None}
 
 
-@app.get("/api/alertas", tags=["Alertas"])
+@tablero.get("/api/alertas", tags=["Alertas"])
 def listar_alertas(abiertas: bool = True, db: Session = Depends(get_db)):
     q = select(Alerta).order_by(Alerta.creada.desc())
     if abiertas:
@@ -199,29 +209,29 @@ def listar_alertas(abiertas: bool = True, db: Session = Depends(get_db)):
     return [_alerta_json(db, a) for a in db.scalars(q)]
 
 
-@app.get("/api/notificaciones", tags=["Alertas"], summary="Notificaciones abiertas para un rol")
-def notificaciones(rol: str, db: Session = Depends(get_db)):
+@tablero.get("/api/notificaciones", tags=["Alertas"], summary="Notificaciones abiertas para tu rol")
+def notificaciones(cuenta: Cuenta = Depends(cuenta_actual), db: Session = Depends(get_db)):
     """Cada área recibe solo sus alertas. Coordinación recibe además las que nadie atendió a tiempo."""
     q = select(Alerta).where(Alerta.resuelta.is_(None)).order_by(Alerta.creada.desc())
     alertas = [a for a in db.scalars(q)
-               if a.rol_responsable == rol or (rol == "coordinacion" and a.escalada is not None)]
+               if a.rol_responsable == cuenta.rol or (cuenta.rol == "coordinacion" and a.escalada is not None)]
     return [_alerta_json(db, a) for a in alertas]
 
 
-@app.post("/api/alertas/{alerta_id}/vista", tags=["Alertas"], summary="Registrar que el responsable vio la alerta")
-def alerta_vista(alerta_id: int, u: Usuario, db: Session = Depends(get_db)):
+@tablero.post("/api/alertas/{alerta_id}/vista", tags=["Alertas"], summary="Registrar que el responsable vio la alerta")
+def alerta_vista(alerta_id: int, cuenta: Cuenta = Depends(cuenta_actual), db: Session = Depends(get_db)):
     alerta = db.get(Alerta, alerta_id)
     if not alerta:
         raise HTTPException(404, "Alerta no encontrada")
-    return _alerta_json(db, servicios.marcar_vista(db, alerta, u.usuario))
+    return _alerta_json(db, servicios.marcar_vista(db, alerta, cuenta.correo))
 
 
-@app.post("/api/alertas/revisar", tags=["Alertas"], summary="Forzar revisión de tiempos máximos")
+@tablero.post("/api/alertas/revisar", tags=["Alertas"], summary="Forzar revisión de tiempos máximos")
 def revisar(db: Session = Depends(get_db)):
     return {"nuevas": len(servicios.revisar_sla(db))}
 
 
-@app.get("/api/indicadores", tags=["Indicadores"])
+@tablero.get("/api/indicadores", tags=["Indicadores"])
 def indicadores(db: Session = Depends(get_db)):
     return servicios.indicadores(db)
 
@@ -235,20 +245,20 @@ def _paciente(db: Session, paciente_id: int) -> Paciente:
     return p
 
 
-@app.get("/api/recorrido/config", tags=["Recorrido del paciente"], summary="Rutas, puntos, lectores y tiempos máximos")
+@tablero.get("/api/recorrido/config", tags=["Recorrido del paciente"], summary="Rutas, puntos, lectores y tiempos máximos")
 def config_recorrido():
     return {"puntos": PUNTOS, "rutas": RUTAS, "nombres_ruta": NOMBRES_RUTA, "fuentes": NOMBRES_FUENTE,
             "lectores": {k: {"punto": p, "fuente": f} for k, (p, f) in LECTORES.items()}, "sla": SLA_PUNTO}
 
 
-@app.get("/api/recorridos", tags=["Recorrido del paciente"], summary="Pacientes en recorrido, de portería a la salida")
+@tablero.get("/api/recorridos", tags=["Recorrido del paciente"], summary="Pacientes en recorrido, de portería a la salida")
 def recorridos(ruta: str | None = None, db: Session = Depends(get_db)):
     if ruta and ruta not in RUTAS:
         raise HTTPException(400, f"Ruta desconocida: {ruta}")
     return servicios.listar_recorridos(db, ruta)
 
 
-@app.get("/api/pacientes/{paciente_id}/recorrido", tags=["Recorrido del paciente"])
+@tablero.get("/api/pacientes/{paciente_id}/recorrido", tags=["Recorrido del paciente"])
 def recorrido(paciente_id: int, db: Session = Depends(get_db)):
     return servicios.recorrido_paciente(db, _paciente(db, paciente_id))
 
@@ -268,12 +278,12 @@ def lectura(l: Lectura, db: Session = Depends(get_db)):
     return servicios.recorrido_paciente(db, paciente)
 
 
-@app.post("/api/simulador/llegada", tags=["Simulador"], summary="Simula la llegada de un paciente a portería")
+@tablero.post("/api/simulador/llegada", tags=["Simulador"], summary="Simula la llegada de un paciente a portería")
 def simular_llegada(s: SimularLlegada, db: Session = Depends(get_db)):
     return servicios.recorrido_paciente(db, servicios.simular_llegada(db, s.ruta))
 
 
-@app.post("/api/simulador/siguiente", tags=["Simulador"], summary="Simula la siguiente lectura automática de un paciente")
+@tablero.post("/api/simulador/siguiente", tags=["Simulador"], summary="Simula la siguiente lectura automática de un paciente")
 def simular_siguiente(s: SimularPaso, db: Session = Depends(get_db)):
     try:
         paciente, _ = servicios.simular_siguiente(db, s.paciente_id)
@@ -282,17 +292,21 @@ def simular_siguiente(s: SimularPaso, db: Session = Depends(get_db)):
     return servicios.recorrido_paciente(db, paciente)
 
 
-@app.post("/api/pacientes/{paciente_id}/prefactura", tags=["Pacientes"],
-          summary="Trabajo en paralelo: facturación adelanta la cuenta antes del alta")
-def prefactura(paciente_id: int, pf: Prefactura, db: Session = Depends(get_db)):
+@tablero.post("/api/pacientes/{paciente_id}/prefactura", tags=["Pacientes"],
+              summary="Trabajo en paralelo: facturación adelanta la cuenta antes del alta")
+def prefactura(paciente_id: int, pf: Prefactura, cuenta: Cuenta = Depends(cuenta_actual),
+               db: Session = Depends(get_db)):
     p = _paciente(db, paciente_id)
     try:
-        servicios.prefactura(db, p, pf.accion, pf.usuario, pf.rol)
+        servicios.prefactura(db, p, pf.accion, cuenta.correo, cuenta.rol)
     except TransicionInvalida as e:
         raise HTTPException(409, str(e))
     return servicios.info_prefactura(p)
 
 
-@app.get("/api/cuellos", tags=["Indicadores"], summary="Tiempo por paso frente a su máximo y cuello de botella")
+@tablero.get("/api/cuellos", tags=["Indicadores"], summary="Tiempo por paso frente a su máximo y cuello de botella")
 def cuellos(db: Session = Depends(get_db)):
     return servicios.cuellos(db)
+
+
+app.include_router(tablero)

@@ -3,21 +3,20 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Rol = Literal["admisiones", "medico", "enfermeria", "facturacion", "servicios_generales",
-              "mantenimiento", "coordinacion"]
+# Quién hace cada acción (usuario y rol) sale de la sesión, no del cuerpo de la petición: ver auth.py
 
 
-class Usuario(BaseModel):
-    usuario: str = Field(examples=["enf.martinez"])
-    rol: Rol
+class Credenciales(BaseModel):
+    correo: str = Field(max_length=60, examples=["enfermeria@siged.demo"])
+    clave: str = Field(max_length=128)
 
 
-class CambioEstado(Usuario):
+class CambioEstado(BaseModel):
     estado_nuevo: str = Field(examples=["FACTURADA"])
     nota: str | None = None
 
 
-class Ingreso(Usuario):
+class Ingreso(BaseModel):
     edad: int = Field(ge=0, le=120)
     diagnostico_cie10: str = Field(examples=["J18.9"])
     severidad: int = Field(ge=1, le=4)
@@ -26,7 +25,6 @@ class Ingreso(Usuario):
 
 
 class Evolucion(BaseModel):
-    usuario: str
     evolucion: Literal["estable", "alta_probable_24_48", "complicado"]
     fecha_egreso_medico: datetime | None = None
 
@@ -45,7 +43,7 @@ class NuevaReserva(BaseModel):
     referencia: str = Field("", description="Número de la solicitud; si va vacío, SIGED lo genera")
 
 
-class AsignarReserva(Usuario):
+class AsignarReserva(BaseModel):
     cama_id: int | None = Field(None, description="Cama elegida; si va vacío, se asigna la primera disponible")
 
 
@@ -55,7 +53,7 @@ class Lectura(BaseModel):
     lector: str = Field(examples=["RFID-PORTERIA-01"])
 
 
-class Prefactura(Usuario):
+class Prefactura(BaseModel):
     accion: Literal["iniciar", "lista"]
 
 

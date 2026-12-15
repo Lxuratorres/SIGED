@@ -117,5 +117,28 @@ class Reserva(Base):
     especialidad: Mapped[str] = mapped_column(String(60), default="")
     fecha_requerida: Mapped[datetime] = mapped_column(DateTime)
     estado: Mapped[str] = mapped_column(String(20), default="pendiente")  # pendiente, asignada, atendida
-    cama_id: Mapped[int | None] = mapped_column(ForeignKey("camas.id", use_alter=True), nullable=True)
+    cama_id: Mapped[int | None] = mapped_column(
+        ForeignKey("camas.id", name="reservas_cama_id_fkey", use_alter=True),
+        nullable=True,
+    )
     creada: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+
+
+class Cuenta(Base):
+    """Persona que inicia sesión en SIGED. Su rol define qué ve y qué puede registrar."""
+    __tablename__ = "cuentas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    correo: Mapped[str] = mapped_column(String(60), unique=True)  # en minúsculas
+    nombre: Mapped[str] = mapped_column(String(80))
+    rol: Mapped[str] = mapped_column(String(30))
+    clave_hash: Mapped[str] = mapped_column(String(200))
+    activa: Mapped[bool] = mapped_column(default=True)
+
+
+class Sesion(Base):
+    __tablename__ = "sesiones"
+
+    huella: Mapped[str] = mapped_column(String(64), primary_key=True)  # SHA-256 del token de la cookie
+    cuenta_id: Mapped[int] = mapped_column(ForeignKey("cuentas.id"))
+    expira: Mapped[datetime] = mapped_column(DateTime)

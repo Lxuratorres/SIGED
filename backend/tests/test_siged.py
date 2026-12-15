@@ -7,16 +7,40 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import prediccion
+from app.auth import CUENTAS
+from app.config import CLAVE_DEMO
 from app.estados import TransicionInvalida, validar_transicion
 from app.main import app
 import seed
 
 
+class ClientePorRol:
+    """Envía cada petición con la sesión de una cuenta de demostración: la del 'rol' del cuerpo, o Coordinación."""
+
+    def __init__(self):
+        self.sesiones = {}
+
+    def como(self, rol: str) -> TestClient:
+        if rol not in self.sesiones:
+            c = TestClient(app)
+            correo = next(correo for correo, _, r in CUENTAS if r == rol)
+            r = c.post("/api/auth/login", json={"correo": correo, "clave": CLAVE_DEMO})
+            assert r.status_code == 200 and r.json()["rol"] == rol
+            self.sesiones[rol] = c
+        return self.sesiones[rol]
+
+    def get(self, ruta, **kw):
+        return self.como("coordinacion").get(ruta, **kw)
+
+    def post(self, ruta, **kw):
+        return self.como((kw.get("json") or {}).get("rol", "coordinacion")).post(ruta, **kw)
+
+
 @pytest.fixture(scope="module")
 def cliente():
     seed.main()
-    with TestClient(app) as c:
-        yield c
+    with TestClient(app):
+        yield ClientePorRol()
     if os.path.exists("test_siged.db"):
         os.remove("test_siged.db")
 
@@ -163,13 +187,13 @@ def test_notificaciones_por_rol_y_vista(cliente):
                         mensaje="SIGED - prueba", creada=datetime.now() - timedelta(days=1))
         db.add(alerta); db.commit(); aid = alerta.id
         servicios.escalar_alertas(db); db.commit()
-    propias = cliente.get("/api/notificaciones?rol=servicios_generales").json()
+    propias = cliente.como("servicios_generales").get("/api/notificaciones").json()
     assert any(n["id"] == aid for n in propias)
-    assert all(n["id"] != aid for n in cliente.get("/api/notificaciones?rol=facturacion").json())
+    assert all(n["id"] != aid for n in cliente.como("facturacion").get("/api/notificaciones").json())
     # sin atender por más del tiempo de escalamiento: también le llega a Coordinación
-    assert any(n["id"] == aid and n["escalada"] for n in cliente.get("/api/notificaciones?rol=coordinacion").json())
+    assert any(n["id"] == aid and n["escalada"] for n in cliente.como("coordinacion").get("/api/notificaciones").json())
     r = cliente.post(f"/api/alertas/{aid}/vista", json={"usuario": "prueba", "rol": "servicios_generales"})
-    assert r.status_code == 200 and r.json()["vista_por"] == "prueba"
+    assert r.status_code == 200 and r.json()["vista_por"] == "servicios@siged.demo"
 
 
 def test_reserva_con_paciente_medico_y_cama_elegida(cliente):
@@ -203,3 +227,41 @@ def test_tablero_cuellos(cliente):
     excesos = [p["exceso_min"] for p in resumen["top"]]
     assert excesos == sorted(excesos, reverse=True)
     assert isinstance(resumen["minutos_perdidos_hoy"], int) and resumen["minutos_perdidos_hoy"] >= 0
+
+
+# ---------------------------------------------------------------- Inicio de sesión
+
+def test_login_de_cada_rol(cliente):
+    assert len(CUENTAS) == 7
+    for correo, nombre, rol in CUENTAS:
+        assert cliente.como(rol).get("/api/auth/yo").json() == {"usuario": correo, "nombre": nombre, "rol": rol}
+
+
+def test_login_rechaza_datos_incorrectos_y_exige_sesion(cliente):
+    c = TestClient(app)
+    for correo, clave in (("medico@siged.demo", "otra"), ("nadie@siged.demo", CLAVE_DEMO)):
+        r = c.post("/api/auth/login", json={"correo": correo, "clave": clave})
+        assert r.status_code == 401 and r.json()["detail"] == "El correo o la contraseña no coinciden"
+    for ruta in ("/api/camas", "/api/recorridos", "/api/reservas", "/api/notificaciones", "/api/auth/yo"):
+        assert c.get(ruta).status_code == 401
+    assert c.get("/api/salud").status_code == 200
+
+
+def test_el_rol_sale_de_la_sesion_y_no_de_la_peticion(cliente):
+    cama = next(c for c in cliente.get("/api/camas").json() if c["estado"] == "OCUPADA")
+    # Enfermería no puede dar el alta aunque la petición diga que es médico
+    r = cliente.como("enfermeria").post(f"/api/camas/{cama['id']}/estado", json={
+        "usuario": "x", "rol": "medico", "estado_nuevo": "ALTA_MEDICA"})
+    assert r.status_code == 409
+    ruta = f"/api/pacientes/{cama['paciente']['id']}/evolucion"
+    assert cliente.como("enfermeria").post(ruta, json={"evolucion": "estable"}).status_code == 403
+    assert cliente.como("medico").post(ruta, json={"evolucion": "estable"}).status_code == 200
+
+
+def test_cerrar_sesion_invalida_el_token(cliente):
+    c = TestClient(app)
+    c.post("/api/auth/login", json={"correo": " Medico@SIGED.demo ", "clave": CLAVE_DEMO})
+    token = c.cookies["siged_sesion"]
+    assert c.get("/api/camas").status_code == 200
+    c.post("/api/auth/salir")
+    assert TestClient(app, cookies={"siged_sesion": token}).get("/api/camas").status_code == 401

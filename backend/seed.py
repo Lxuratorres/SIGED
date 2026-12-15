@@ -8,6 +8,7 @@ import random
 from datetime import datetime, timedelta
 
 from app import prediccion
+from app.auth import crear_cuentas_demo
 from app.config import DEMO_TIME_FACTOR
 from app.db import Base, SessionLocal, engine
 from app.models import Cama, EventoCama, EventoPaciente, Paciente, Reserva
@@ -198,6 +199,7 @@ def main():
                     usuario="carga.inicial", rol="coordinacion", fecha=cama.estado_desde,
                     nota="Estado inicial de la demostración",
                 ))
+        crear_cuentas_demo(db)
         manana = (ahora + timedelta(days=1)).replace(hour=7, minute=0, second=0, microsecond=0)
         # Reservas de pacientes que van a llegar (nombres, documentos y médicos ficticios)
         medico = {m["especialidad"]: m["nombre"] for m in MEDICOS}

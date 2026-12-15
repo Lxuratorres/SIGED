@@ -32,7 +32,7 @@ Después de la reunión de validación con la clínica, SIGED se enfoca en esto:
 | Integración FHIR | `backend/app/fhir.py` | Alternativa: recibe hospitalizaciones en formato HL7 FHIR R4 (`Encounter`) |
 | Tablero | `frontend/` | Recorrido, mapa de camas, cuellos de botella, alertas, reservas, pronóstico e indicadores |
 | Simulación del impacto | `simulation/simulacion_camas.py` | Cuánto baja la espera de cama al reducir los tiempos de rotación |
-| Pruebas | `backend/tests/` | 11 pruebas automáticas (pytest) |
+| Pruebas | `backend/tests/` | Pruebas automáticas (pytest) |
 
 ## Tecnologías
 
@@ -98,6 +98,22 @@ python simulation/simulacion_camas.py
 
 ---
 
+## Inicio de sesión
+
+Cada correo entra con su rol y solo ve las secciones de su área:
+
+| Correo | Rol |
+|---|---|
+| `coordinacion@siged.demo` | Coordinación de hospitalización |
+| `medico@siged.demo` | Médico |
+| `enfermeria@siged.demo` | Enfermería |
+| `facturacion@siged.demo` | Facturación |
+| `servicios@siged.demo` | Servicios generales |
+| `mantenimiento@siged.demo` | Mantenimiento |
+| `admisiones@siged.demo` | Admisiones |
+
+Todas comparten la contraseña `CLAVE_DEMO` de `.env.example`; para cambiarla, ajústela en `.env` y reinicie el backend. Las cuentas están en `backend/app/auth.py`. Para tener dos roles abiertos a la vez, use otro navegador o una ventana de incógnito.
+
 ## Cómo usar la demostración
 
 1. **Recorrido del paciente** (pantalla inicial): cada paciente aparece con su línea de tiempo, la hora de cada punto y la fuente del registro (RFID, BLE o HIS). Los que superan el tiempo máximo salen primero y en rojo.
@@ -106,7 +122,7 @@ python simulation/simulacion_camas.py
 4. En **Mapa de camas**, la cama **H-315** arranca en "Alta médica" con más de 2 horas: ya tiene una **alerta** para Facturación. Si se simula la siguiente lectura de ese paciente (P-0015), la cama avanza sola.
 5. **Trabajo en paralelo**: en una cama en "Egreso probable" (H-313 o H-314), con el rol Facturación, pulsar *Iniciar prefactura* y *Cuenta lista*. Luego, con el rol Médico, registrar *Alta médica*: la cama pasa directo a "Facturada".
 6. En **Cuellos de botella** se ve el tiempo de cama perdido hoy y los 3 pasos que más se pasan de su tiempo máximo. En los datos de demostración el primero es la facturación de la cuenta.
-7. Arriba a la derecha se elige el **rol**. Los botones del mapa de camas quedan para las excepciones; cada rol solo puede registrar sus propios pasos.
+7. El **rol** lo da la cuenta con la que se inicia sesión (ver *Inicio de sesión*). Los botones del mapa de camas quedan para las excepciones; cada rol solo puede registrar sus propios pasos.
 8. Para que las alertas aparezcan rápido en la demo, en `.env` poner `DEMO_TIME_FACTOR=60` (cada minuto de tiempo máximo dura 1 segundo).
 
 El guion completo para presentar al jurado está en [`docs/guion-demo.md`](docs/guion-demo.md).
@@ -157,7 +173,7 @@ El tablero usa la paleta de Clínica Medihelp: verde azulado `#00838F` como colo
 - En este prototipo los pacientes, sus documentos y los médicos son **ficticios**; los pacientes también tienen nombre, edad y sexo ficticios, solo para que la demostración se entienda mejor. Esos datos se generan en `backend/app/nombres_demo.py` y no se usan en el piloto.
 - Cada acción queda auditada (usuario, rol, fecha).
 - Los secretos van en `.env`, que no se sube al repositorio.
-- Pendiente para el piloto: inicio de sesión con roles (JWT) y cifrado HTTPS, conforme a la Ley 1581 de 2012.
+- Pendiente para el piloto: cuentas reales en lugar de las de demostración (`CUENTAS_DEMO=0`), límite de intentos de inicio de sesión, autenticación de las entradas automáticas (antenas, HL7 y FHIR) y cifrado HTTPS (`COOKIE_SEGURA=1`), conforme a la Ley 1581 de 2012.
 
 ## Estructura
 
