@@ -100,19 +100,9 @@ python simulation/simulacion_camas.py
 
 ## Inicio de sesión
 
-Cada correo entra con su rol y solo ve las secciones de su área:
+Cada persona entra con su correo y su contraseña. SIGED reconoce su rol y muestra solo las secciones de su área; el servidor también valida qué puede registrar cada rol.
 
-| Correo | Rol |
-|---|---|
-| `coordinacion@siged.demo` | Coordinación de hospitalización |
-| `medico@siged.demo` | Médico |
-| `enfermeria@siged.demo` | Enfermería |
-| `facturacion@siged.demo` | Facturación |
-| `servicios@siged.demo` | Servicios generales |
-| `mantenimiento@siged.demo` | Mantenimiento |
-| `admisiones@siged.demo` | Admisiones |
-
-Todas comparten la contraseña `CLAVE_DEMO` de `.env.example`; para cambiarla, ajústela en `.env` y reinicie el backend. Las cuentas están en `backend/app/auth.py`. Para tener dos roles abiertos a la vez, use otro navegador o una ventana de incógnito.
+El prototipo incluye una cuenta de demostración por rol, que se puede elegir desde la pantalla de inicio de sesión. La contraseña se configura con `CLAVE_DEMO` (ver `.env.example`).
 
 ## Cómo usar la demostración
 
