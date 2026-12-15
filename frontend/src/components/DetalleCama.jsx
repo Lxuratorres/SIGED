@@ -88,7 +88,7 @@ export default function DetalleCama({ cama, usuario, onCambio, onCerrar }) {
                 <button
                   key={v}
                   className={p.prediccion?.evolucion === v ? 'marcado' : ''}
-                  onClick={() => ejecutar(() => api.evolucion(p.id, { usuario: usuario.usuario, evolucion: v }))}
+                  onClick={() => ejecutar(() => api.evolucion(p.id, { evolucion: v }))}
                 >
                   {t}
                 </button>
@@ -116,7 +116,7 @@ export default function DetalleCama({ cama, usuario, onCambio, onCerrar }) {
           })}
         </div>
         {acciones.some((s) => !s.roles.includes(usuario.rol)) && (
-          <p className="nota">Los botones grises los registra otro rol. Cambia el rol arriba para la demostración.</p>
+          <p className="nota">Los botones grises los registra otra área.</p>
         )}
         <p className="nota">El alta, la facturación y la salida también se registran solas con el HIS y las antenas. Los botones quedan para las excepciones.</p>
       </div>

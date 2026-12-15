@@ -61,8 +61,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .cabecera h1 { margin: 0; color: var(--primario); letter-spacing: .14em; font-size: 20px; font-weight: 800; line-height: 1.1; }
 .subtitulo { color: var(--suave); font-size: 13px; }
 .cabecera-der { display: flex; align-items: center; gap: 10px; }
-.rol { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--suave); font-weight: 500; }
-.rol select { border-radius: 999px; padding: 8px 14px; background: #f2f8f9; }
+.cuenta { display: flex; flex-direction: column; text-align: right; font-size: 12.5px; color: var(--suave); line-height: 1.35; }
+.cuenta strong { font-size: 14px; font-weight: 600; color: var(--texto); }
+.salir { border-radius: 999px; font-size: 13.5px; }
 
 /* Notificaciones */
 .notificaciones { position: relative; }
@@ -332,3 +333,44 @@ button.cama.vencida:hover:not(:disabled) { background: #fffafa; border-color: rg
 .segmentado button.activo { background: #fff; color: var(--marino); font-weight: 600; box-shadow: 0 1px 3px rgba(20, 45, 55, .12); }
 @media (max-width: 900px) { .reserva { grid-template-columns: 1fr; } .reserva-accion { justify-self: start; } .reserva-form { grid-template-columns: 1fr; } }
 .elegir-cama .botones { align-items: center; } .elegir-cama .primario { margin-top: 0; }
+
+
+/* ---------- Inicio de sesión ---------- */
+.login { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; }
+.login .pie { margin-top: 22px; }
+.login-tarjeta { width: 100%; max-width: 940px; display: grid; grid-template-columns: 5fr 6fr; background: var(--tarjeta);
+  border-radius: 26px; overflow: hidden; box-shadow: var(--sombra); }
+.login-marca { background: linear-gradient(150deg, var(--primario), var(--primario-osc)); color: #fff; padding: 38px 36px; display: flex; flex-direction: column; }
+.login-nombre { font-size: 24px; font-weight: 800; letter-spacing: .14em; }
+.login-lema { font-size: 25px; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; margin: 34px 0 36px; text-wrap: balance; }
+.login-camino { list-style: none; margin: auto 0 0; padding: 0; }
+.login-camino li { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 0 0 22px 36px; }
+.login-camino li::before { content: ''; position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 5px solid #a8e6eb; }
+.login-camino li::after { content: ''; position: absolute; left: 9px; top: 23px; bottom: 3px; width: 2px; background: rgba(255, 255, 255, .4); border-radius: 2px; }
+.login-camino li:last-child { padding-bottom: 0; }
+.login-camino li:last-child::after { display: none; }
+.login-camino strong { font-size: 14.5px; font-weight: 600; }
+.login-camino span { font-size: 13px; color: rgba(255, 255, 255, .85); }
+.login-acceso { padding: 38px 40px; }
+.login-acceso h1 { font-size: 24px; font-weight: 700; letter-spacing: -.02em; margin: 0 0 6px; }
+.login-acceso > .nota { margin: 0 0 20px; }
+.login-aviso { background: var(--primario-suave); color: var(--primario-osc); padding: 11px 16px; border-radius: 14px; margin: 10px 0; font-size: 14px; }
+.login-acceso form { display: flex; flex-direction: column; }
+.login-acceso .campo { font-size: 13px; font-weight: 500; margin: 12px 0 6px; }
+.login-acceso input { width: 100%; padding: 12px 14px; }
+.login-clave { position: relative; }
+.login-clave input { padding-right: 96px; }
+.login-clave button { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: none; padding: 7px 10px; font-size: 13px; color: var(--primario-osc); }
+.login-acceso .primario.grande { margin-top: 22px; }
+.login-demo { border-top: 1px solid var(--borde); margin-top: 26px; padding-top: 18px; }
+.login-roles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.login-roles button { border-radius: 999px; padding: 7px 13px; font-size: 13px; }
+.login-roles button.activa, .login-roles button.activa:hover:not(:disabled) { background: var(--primario-suave); border-color: var(--primario); color: var(--primario-osc); }
+@media (max-width: 760px) {
+  .login { padding: 12px; justify-content: flex-start; }
+  .login-tarjeta { grid-template-columns: 1fr; }
+  .login-marca { padding: 22px 24px; }
+  .login-lema { font-size: 18px; margin: 14px 0 0; }
+  .login-camino { display: none; }
+  .login-acceso { padding: 26px 24px; }
+}

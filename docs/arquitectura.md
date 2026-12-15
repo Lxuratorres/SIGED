@@ -73,5 +73,5 @@ Los tiempos máximos son de ejemplo. En el piloto se acuerdan con cada área.
 | HIS simulado (mensajes HL7 v2 de ejemplo) | Hosvital v2 por HL7 v2, o lectura de DB2 en AS400 en modo solo lectura |
 | Antenas y balizas simuladas | Antenas RFID y balizas BLE que la clínica ya tiene |
 | Tiempos máximos de ejemplo | Tiempos acordados con cada área |
-| Rol elegido en pantalla | Inicio de sesión con roles (JWT) |
+| Inicio de sesión con cuentas de demostración, una por rol | Cuentas reales del personal de la clínica |
 | SQLite o PostgreSQL local | Servidores Hyper-V de la clínica, con HTTPS |

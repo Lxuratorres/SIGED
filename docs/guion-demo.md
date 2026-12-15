@@ -1,6 +1,6 @@
 # Guion de la demostración (4 minutos)
 
-Antes de empezar: `DEMO_TIME_FACTOR=60` en `.env`, sistema corriendo y el tablero abierto en http://localhost:5173.
+Antes de empezar: `DEMO_TIME_FACTOR=60` en `.env`, sistema corriendo y el tablero abierto en http://localhost:5173 con la sesión de Coordinación. Para el minuto 2:10, dejar abiertas las sesiones de Facturación y Médico en otros navegadores o en incógnito.
 
 | Minuto | Quién habla | Qué se muestra |
 |---|---|---|

@@ -35,7 +35,7 @@ export default function Notificaciones({ usuario, onVerTodas }) {
 
   const cargar = useCallback(async () => {
     try {
-      const datos = await api.notificaciones(usuario.rol)
+      const datos = await api.notificaciones()
       if (conocidas.current) {
         datos.filter((n) => !conocidas.current.has(n.id)).forEach((n) => {
           avisoDispositivo(`SIGED · Cama ${n.cama}`, n.escalada ? `Sin atender: ${n.estado}` : `Pendiente: ${n.estado}`)
@@ -61,7 +61,7 @@ export default function Notificaciones({ usuario, onVerTodas }) {
 
   const activar = async () => setPermiso(await Notification.requestPermission())
   const marcarVista = async (n) => {
-    if (!n.vista) { await api.alertaVista(n.id, usuario).catch(() => {}); cargar() }
+    if (!n.vista) { await api.alertaVista(n.id).catch(() => {}); cargar() }
   }
   const sinVer = lista.filter((n) => !n.vista).length
 

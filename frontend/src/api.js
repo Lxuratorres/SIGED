@@ -3,16 +3,26 @@ const BASE = import.meta.env.VITE_API_URL || ''
 async function pedir(ruta, opciones = {}) {
   const r = await fetch(`${BASE}/api${ruta}`, {
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'include', // la sesión viaja en una cookie HttpOnly
     ...opciones,
   })
   const datos = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(typeof datos.detail === 'string' ? datos.detail : datos.detail ? JSON.stringify(datos.detail) : `Error ${r.status}`)
+  if (!r.ok) {
+    if (r.status === 401 && !ruta.startsWith('/auth/')) window.dispatchEvent(new Event('siged:sesion-vencida'))
+    const error = new Error(typeof datos.detail === 'string' ? datos.detail : datos.detail ? JSON.stringify(datos.detail) : `Error ${r.status}`)
+    error.estado = r.status
+    throw error
+  }
   return datos
 }
 
 const post = (ruta, cuerpo) => pedir(ruta, { method: 'POST', body: JSON.stringify(cuerpo) })
 
 export const api = {
+  login: (correo, clave) => post('/auth/login', { correo, clave }),
+  yo: () => pedir('/auth/yo'),
+  salir: () => post('/auth/salir', {}),
+  cuentasDemo: () => pedir('/auth/cuentas-demo'),
   camas: () => pedir('/camas'),
   historial: (id) => pedir(`/camas/${id}/historial`),
   cambiarEstado: (id, cuerpo) => post(`/camas/${id}/estado`, cuerpo),
@@ -25,8 +35,8 @@ export const api = {
   catalogosReservas: () => pedir('/reservas/catalogos'),
   asignarReserva: (id, cuerpo) => post(`/reservas/${id}/asignar`, cuerpo),
   alertas: () => pedir('/alertas'),
-  notificaciones: (rol) => pedir(`/notificaciones?rol=${rol}`),
-  alertaVista: (id, usuario) => post(`/alertas/${id}/vista`, usuario),
+  notificaciones: () => pedir('/notificaciones'),
+  alertaVista: (id) => post(`/alertas/${id}/vista`, {}),
   indicadores: () => pedir('/indicadores'),
   // Recorrido del paciente y captura automática
   recorridos: (ruta) => pedir(`/recorridos${ruta ? `?ruta=${ruta}` : ''}`),

@@ -16,3 +16,10 @@ SLA_CHECK_SECONDS = int(os.getenv("SLA_CHECK_SECONDS", "15"))
 MODEL_PATH = os.getenv("MODEL_PATH", os.path.join(os.path.dirname(__file__), "..", "ml", "modelo_estancia.joblib"))
 
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
+
+# Inicio de sesión: cuentas ficticias (una por rol) para la demostración. En el piloto: CUENTAS_DEMO=0
+CUENTAS_DEMO = os.getenv("CUENTAS_DEMO", "1") == "1"
+CLAVE_DEMO = os.getenv("CLAVE_DEMO", "Siged2026")
+SESION_HORAS = int(os.getenv("SESION_HORAS", "12"))
+# 1 cuando SIGED se sirva por HTTPS: la cookie de sesión solo viaja cifrada
+COOKIE_SEGURA = os.getenv("COOKIE_SEGURA", "0") == "1"
