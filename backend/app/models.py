@@ -133,6 +133,16 @@ class Ajuste(Base):
     valor: Mapped[int] = mapped_column(Integer)
 
 
+class PreguntaPendiente(Base):
+    """El encargado no contestó o no podía hablar: responde desde las alertas de SIGED."""
+    __tablename__ = "preguntas_pendientes"
+
+    llamada_id: Mapped[int] = mapped_column(ForeignKey("llamadas.id"), primary_key=True)
+    alerta_id: Mapped[int] = mapped_column(ForeignKey("alertas.id"))
+    rol: Mapped[str] = mapped_column(String(30))
+    creada: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+
+
 class ChatTelegram(Base):
     """Telegram que conectó cada cuenta."""
     __tablename__ = "chats_telegram"

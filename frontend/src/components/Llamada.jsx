@@ -6,7 +6,7 @@ const TIMBRE_MS = 8000 // tiempo para contestar antes de contar un intento perdi
 const PAUSA_MS = 1500
 const VELOCIDAD = 1.2 // 1 es la velocidad normal de la voz
 // Frases con las que el encargado avisa que no puede hablar ahora
-const NO_PUEDE = /\bno (te |le )?puedo (hablar|atender|contestar|responder)|\b(ahora|ahorita) no puedo|ll[aá]ma(me|r)? (m[aá]s tarde|despu[eé]s|luego)/i
+const NO_PUEDE = /\bno (te |le )?puedo (hablar|atender|contestar|responder)|\b(ahora|ahorita) no puedo|\bestoy (muy )?ocupad|ll[aá]ma(me|r)? (m[aá]s tarde|despu[eé]s|luego)/i
 const Reconocedor = window.SpeechRecognition || window.webkitSpeechRecognition
 
 // Voz del navegador: no tiene costo ni sale a internet en la mayoría de equipos
@@ -33,7 +33,7 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
   const [llamada, setLlamada] = useState(null)
   const [oido, setOido] = useState('') // lo que se va entendiendo mientras habla
   const [escuchando, setEscuchando] = useState(false)
-  const [porTelegram, setPorTelegram] = useState('')
+  const [despedida, setDespedida] = useState('')
   const [resultado, setResultado] = useState(null)
   const [error, setError] = useState('')
   const [enviando, setEnviando] = useState(false)
@@ -52,13 +52,13 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
     return () => { cerrada.current = true; callar(); microfono.current?.abort() }
   }, [alerta.id])
 
-  // Si nadie contesta, se llama otra vez hasta completar los intentos y después se escribe por Telegram
+  // Si nadie contesta, se llama otra vez hasta completar los intentos y después la pregunta queda en las alertas del área
   useEffect(() => {
     if (!llamada || paso !== 'timbrando') return undefined
     const reloj = setTimeout(() => {
       if (enPausa) { setEnPausa(false); setIntento(intento + 1) }
       else if (intento < llamada.intentos) setEnPausa(true)
-      else { setPaso('sin-respuesta'); aTelegram(llamada, false) }
+      else { setPaso('sin-respuesta'); aPendiente(llamada, false) }
     }, enPausa ? PAUSA_MS : TIMBRE_MS)
     return () => clearTimeout(reloj)
   }, [llamada, paso, intento, enPausa])
@@ -71,7 +71,7 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
   // Abre el micrófono. Cuando la persona deja de hablar, su respuesta se guarda sola.
   const escuchar = (ll) => {
     if (!Reconocedor) {
-      setError('Este navegador no reconoce la voz. Usa Chrome o Edge, o pasa la pregunta a Telegram.')
+      setError('Este navegador no reconoce la voz. Usa Chrome o Edge, o deja la pregunta en las alertas.')
       return
     }
     setError('')
@@ -92,7 +92,7 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
       setEscuchando(false)
       if (fallo === 'aborted') return
       if (texto.length >= 2) {
-        if (NO_PUEDE.test(texto)) aTelegram(ll)
+        if (NO_PUEDE.test(texto)) aPendiente(ll)
         else responder(ll, texto)
       } else {
         setError(fallo === 'not-allowed' ? 'Permite el uso del micrófono en el navegador.'
@@ -116,7 +116,7 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
     } catch (err) { setError(err.message) } finally { setEnviando(false) }
   }
 
-  const aTelegram = async (ll, enLinea = true) => {
+  const aPendiente = async (ll, enLinea = true) => {
     const mic = microfono.current
     microfono.current = null
     mic?.abort()
@@ -125,12 +125,12 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
     setEnviando(true)
     setError('')
     try {
-      const r = await api.llamadaATelegram(ll.id)
+      const r = await api.dejarPendiente(ll.id)
       if (enLinea) {
         decir(r.despedida)
         setPaso('terminada')
       }
-      setPorTelegram(r.despedida)
+      setDespedida(r.despedida)
       onRegistrada()
     } catch (err) { setError(err.message) } finally { setEnviando(false) }
   }
@@ -147,14 +147,14 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
 
       {paso === 'timbrando' && llamada && !enPausa && <button className="contestar" onClick={contestar}>Contestar</button>}
       {paso === 'sin-respuesta' && !error && (
-        <p className="nota">{porTelegram ? 'Le enviamos la pregunta por Telegram para que responda cuando tenga tiempo.' : 'Enviando la pregunta por Telegram…'}</p>
+        <p className="nota">{despedida ? 'La pregunta quedó en las alertas de su área para que responda cuando tenga tiempo.' : 'Dejando la pregunta en las alertas…'}</p>
       )}
 
       {['hablando', 'terminada'].includes(paso) && (
         <div className="dialogo">
           <p className="ia"><b>SIGED</b>{llamada.pregunta}</p>
           {resultado && <p className="area"><b>Encargado</b>{resultado.respuesta}</p>}
-          {(resultado || porTelegram) && <p className="ia"><b>SIGED</b>{porTelegram || resultado.despedida}</p>}
+          {(resultado || despedida) && <p className="ia"><b>SIGED</b>{despedida || resultado.despedida}</p>}
         </div>
       )}
 
@@ -167,7 +167,7 @@ export default function Llamada({ alerta, onCerrar, onRegistrada }) {
             {!escuchando && !enviando && Reconocedor && (
               <button onClick={() => { callar(); escuchar(llamada) }}>Hablar</button>
             )}
-            <button disabled={enviando} onClick={() => aTelegram(llamada)}>No puedo hablar ahora</button>
+            <button disabled={enviando} onClick={() => aPendiente(llamada)}>No puedo hablar ahora</button>
           </div>
         </div>
       )}

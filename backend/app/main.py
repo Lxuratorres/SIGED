@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import llamadas, servicios, telegram
+from . import llamadas, servicios, speko, telegram
 from .auth import cuenta_actual, router as auth_router, solo
 from .config import CORS_ORIGINS, SLA_CHECK_SECONDS
 from .db import Base, SessionLocal, engine, get_db
@@ -21,7 +21,7 @@ from .esquemas import (AjusteLlamadas, AsignarReserva, CambioEstado, Evolucion, 
 from .estados import NOMBRES, SLA, TRANSICIONES, ROL_QUE_REGISTRA, TransicionInvalida
 from .fhir import router as fhir_router
 from .hl7v2 import router as hl7_router
-from .models import Alerta, Cama, Cuenta, EventoCama, Llamada, Paciente, Reserva
+from .models import Alerta, Cama, Cuenta, EventoCama, Llamada, Paciente, PreguntaPendiente, Reserva
 from .recorrido import LECTORES, NOMBRES_FUENTE, NOMBRES_RUTA, PUNTOS, RUTAS, SLA_PUNTO
 
 logging.basicConfig(level=logging.INFO)
@@ -201,7 +201,7 @@ def _alerta_json(db: Session, a: Alerta) -> dict:
             "vista": a.vista.isoformat(timespec="minutes") if a.vista else None,
             "vista_por": a.vista_por,
             "escalada": a.escalada is not None,
-            "llamada": llamadas.ultima(db, a), "espera_telegram": llamadas.espera_telegram(db, a)}
+            "llamada": llamadas.ultima(db, a), "espera_respuesta": llamadas.esperando(db, a)}
 
 
 @tablero.get("/api/alertas", tags=["Alertas"])
@@ -229,15 +229,35 @@ def alerta_vista(alerta_id: int, cuenta: Cuenta = Depends(cuenta_actual), db: Se
     return _alerta_json(db, servicios.marcar_vista(db, alerta, cuenta.correo))
 
 
-@tablero.post("/api/alertas/{alerta_id}/llamada", tags=["Llamadas"], summary="Llamar al encargado del área (simulada)")
-def llamar(alerta_id: int, cuenta: Cuenta = Depends(solo("coordinacion")), db: Session = Depends(get_db)):
+@tablero.post("/api/alertas/{alerta_id}/llamada", tags=["Llamadas"], summary="Llamar al encargado del área: simulada, o real al celular configurado")
+def llamar(alerta_id: int, real: bool = False, cuenta: Cuenta = Depends(solo("coordinacion")), db: Session = Depends(get_db)):
     alerta = db.get(Alerta, alerta_id)
     if not alerta:
         raise HTTPException(404, "Alerta no encontrada")
     try:
-        return llamadas.iniciar(db, alerta, cuenta.correo)
-    except ValueError as e:
+        if real and not speko.configurado():
+            raise ValueError("Falta configurar SPEKO_API_KEY y SPEKO_TELEFONO")
+        datos = llamadas.iniciar(db, alerta, cuenta.correo)
+        if real:
+            speko.llamar(datos["id"], datos["pregunta"], datos["intentos"])
+        return datos
+    except (ValueError, speko.ErrorSpeko) as e:
         raise HTTPException(409, str(e))
+
+
+@tablero.get("/api/llamadas/{llamada_id}/seguimiento", tags=["Llamadas"], summary="Cómo va la llamada real",
+             dependencies=[Depends(solo("coordinacion"))])
+def seguimiento(llamada_id: int):
+    s = speko.estado(llamada_id)
+    if not s:
+        raise HTTPException(404, "Esa llamada no está en curso")
+    return s
+
+
+@tablero.post("/api/llamadas/{llamada_id}/colgar", tags=["Llamadas"], dependencies=[Depends(solo("coordinacion"))])
+def colgar(llamada_id: int):
+    speko.colgar(llamada_id)
+    return {"ok": True}
 
 
 @tablero.post("/api/llamadas/{llamada_id}/respuesta", tags=["Llamadas"], summary="Guarda lo que contó el encargado",
@@ -252,24 +272,39 @@ def responder_llamada(llamada_id: int, r: RespuestaLlamada, db: Session = Depend
         raise HTTPException(409, str(e))
 
 
-@tablero.post("/api/llamadas/{llamada_id}/telegram", tags=["Llamadas"],
-              summary="El encargado no puede hablar: se le pregunta por Telegram",
+@tablero.post("/api/llamadas/{llamada_id}/pendiente", tags=["Llamadas"],
+              summary="No contestó o no puede hablar: la pregunta queda en las alertas de su área",
               dependencies=[Depends(solo("coordinacion"))])
-def pasar_a_telegram(llamada_id: int, db: Session = Depends(get_db)):
+def dejar_pendiente(llamada_id: int, db: Session = Depends(get_db)):
     llamada = db.get(Llamada, llamada_id)
     if not llamada:
         raise HTTPException(404, "Llamada no encontrada")
-    alerta = db.get(Alerta, llamada.alerta_id)
     try:
-        telegram.preguntar(db, llamada, llamadas.pregunta(db, alerta), alerta.rol_responsable)
-    except telegram.ErrorTelegram as e:
+        llamadas.dejar_pendiente(db, llamada, db.get(Alerta, llamada.alerta_id))
+    except ValueError as e:
         raise HTTPException(409, str(e))
-    return {"despedida": "Está bien. Te envié la pregunta por Telegram para que respondas cuando tengas tiempo."}
+    return {"despedida": "Está bien. Le dejo la pregunta en las alertas de SIGED para que responda cuando tenga tiempo."}
+
+
+@tablero.get("/api/preguntas", tags=["Llamadas"], summary="Preguntas que mi área tiene por responder")
+def preguntas(cuenta: Cuenta = Depends(cuenta_actual), db: Session = Depends(get_db)):
+    return llamadas.pendientes(db, cuenta.rol)
+
+
+@tablero.post("/api/preguntas/{llamada_id}/respuesta", tags=["Llamadas"], summary="Responder desde las alertas")
+def responder_pregunta(llamada_id: int, r: RespuestaLlamada, cuenta: Cuenta = Depends(cuenta_actual),
+                       db: Session = Depends(get_db)):
+    pendiente = db.get(PreguntaPendiente, llamada_id)
+    if not pendiente:
+        raise HTTPException(404, "Esa pregunta ya se respondió")
+    if pendiente.rol != cuenta.rol:
+        raise HTTPException(403, "Esta pregunta es para otra área")
+    return llamadas.responder(db, db.get(Llamada, llamada_id), r.respuesta)
 
 
 @tablero.get("/api/llamadas/ajustes", tags=["Llamadas"], summary="Cuántas veces llamar antes de pasar a Telegram")
 def ver_ajustes_llamadas(db: Session = Depends(get_db)):
-    return {"intentos": llamadas.intentos(db)}
+    return {"intentos": llamadas.intentos(db), "celular": speko.SPEKO_TELEFONO[-4:] if speko.configurado() else None}
 
 
 @tablero.post("/api/llamadas/ajustes", tags=["Llamadas"], dependencies=[Depends(solo("coordinacion"))])

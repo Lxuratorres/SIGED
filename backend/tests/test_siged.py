@@ -1,5 +1,6 @@
 """Pruebas automáticas de SIGED. Ejecutar desde la carpeta backend:  pytest -q"""
 import os
+import time
 from datetime import datetime, timedelta
 
 os.environ["DATABASE_URL"] = "sqlite:///./test_siged.db"
@@ -13,7 +14,7 @@ from app.auth import CUENTAS
 from app.config import CLAVE_DEMO
 from app.db import SessionLocal
 from app.estados import TransicionInvalida, validar_transicion
-from app import telegram
+from app import speko, telegram
 from app.llamadas import clasificar
 from app.main import app
 from app.models import Cama
@@ -378,44 +379,86 @@ def test_llamada_al_encargado(cliente):
     assert cliente.get("/api/llamadas/causas").json()[0]["veces"] == 1
 
 
-def test_si_no_puede_hablar_responde_por_telegram(cliente, monkeypatch):
-    enviados = []
+def alerta_facturacion(cliente):
+    return next(a for a in cliente.get("/api/alertas").json() if a["responsable"] == "facturacion")
 
-    def api_falsa(metodo, **datos):
-        enviados.append(datos)
-        return {"username": "siged_bot", "message_id": 100 + len(enviados)}
 
-    def llega(texto, chat=555, **extra):
+def test_si_no_contesta_responde_desde_las_alertas(cliente):
+    alerta = alerta_facturacion(cliente)
+    for _ in range(2):   # llamar otra vez no duplica la pregunta
+        ll = cliente.post(f"/api/alertas/{alerta['id']}/llamada").json()
+        assert cliente.post(f"/api/llamadas/{ll['id']}/pendiente").status_code == 200
+    assert alerta_facturacion(cliente)["espera_respuesta"]
+    area, otra = cliente.como("facturacion"), cliente.como("enfermeria")
+    preguntas = area.get("/api/preguntas").json()
+    assert [(p["id"], p["cama"]) for p in preguntas] == [(ll["id"], alerta["cama"])]
+    assert otra.get("/api/preguntas").json() == []
+    ruta, cuerpo = f"/api/preguntas/{ll['id']}/respuesta", {"respuesta": "El médico no ha firmado la epicrisis"}
+    assert otra.post(ruta, json=cuerpo).status_code == 403
+    assert area.post(ruta, json=cuerpo).json()["causa"] == "Documentos o firmas incompletos"
+    assert area.get("/api/preguntas").json() == [] and area.post(ruta, json=cuerpo).status_code == 404
+    final = alerta_facturacion(cliente)
+    assert not final["espera_respuesta"] and final["llamada"]["causa"] == "Documentos o firmas incompletos"
+
+
+class SpekoFalso:
+    """Imita la API de Speko: cada elemento de 'guiones' es lo que dice la persona en un intento."""
+
+    def __init__(self, guiones, buzon=False):
+        self.guiones, self.buzon, self.marcadas = guiones, buzon, []
+
+    def __call__(self, metodo, ruta, **datos):
+        if ruta == "/v1/sessions/phone":
+            self.marcadas.append(datos)
+            return {"sessionId": "s", "status": "dialing"}
+        dicho = self.guiones[len(self.marcadas) - 1]
+        return {"ended_at": "x", "report": {"voicemail": {"detected": self.buzon}},
+                "transcript": {"entries": [{"source": "agent", "text": "Hola"}] + [{"source": "user", "text": t} for t in dicho]}}
+
+
+@pytest.mark.parametrize("guiones, buzon, intentos, fase, marcadas", [
+    ([["Aló", "Falta la autorización de la EPS"]], False, 1, "terminada", 1),
+    ([[], ["Falta la firma"]], False, 3, "terminada", 2),
+    ([[], []], False, 2, "pendiente", 2),
+    ([["Ahora no puedo hablar"]], False, 1, "pendiente", 1),
+    ([["Deje su mensaje después del tono"]], True, 1, "pendiente", 1),
+])
+def test_llamada_real(cliente, monkeypatch, guiones, buzon, intentos, fase, marcadas):
+    falso = SpekoFalso(guiones, buzon)
+    for nombre, valor in {"api": falso, "SPEKO_API_KEY": "k", "SPEKO_TELEFONO": "+573000000000",
+                          "CADA_SEG": 0, "PAUSA_REINTENTO_SEG": 0}.items():
+        monkeypatch.setattr(speko, nombre, valor)
+    cliente.post("/api/llamadas/ajustes", json={"intentos": intentos})
+    ll = cliente.post(f"/api/alertas/{alerta_facturacion(cliente)['id']}/llamada?real=true").json()
+    for _ in range(200):
+        s = cliente.get(f"/api/llamadas/{ll['id']}/seguimiento").json()
+        if s["fase"] not in ("marcando", "en_llamada"):
+            break
+        time.sleep(0.02)
+    assert s["fase"] == fase and len(falso.marcadas) == marcadas
+    assert falso.marcadas[0]["firstMessage"] == ll["pregunta"]
+    assert alerta_facturacion(cliente)["espera_respuesta"] == (fase == "pendiente")
+
+
+def test_llamada_real_sin_configurar(cliente):
+    cliente.post("/api/llamadas/ajustes", json={"intentos": 1})
+    assert cliente.get("/api/llamadas/ajustes").json()["celular"] is None
+    assert cliente.post(f"/api/alertas/{alerta_facturacion(cliente)['id']}/llamada?real=true").status_code == 409
+
+
+def test_conectar_telegram(cliente, monkeypatch):
+    monkeypatch.setattr(telegram, "api", lambda metodo, **d: {"username": "siged_bot", "message_id": 1})
+    area = cliente.como("facturacion")
+    codigo = area.post("/api/telegram/enlace").json()["url"].split("start=")[1]
+    for texto, conectado in (("/start inventado", False), (f"/start {codigo}", True)):
         with SessionLocal() as db:
-            telegram.recibir(db, {"chat": {"id": chat, "type": "private"}, "text": texto, **extra})
-
-    alerta = next(a for a in cliente.get("/api/alertas").json() if a["responsable"] == "facturacion")
-    ll = cliente.post(f"/api/alertas/{alerta['id']}/llamada").json()
-    pasar = lambda: cliente.post(f"/api/llamadas/{ll['id']}/telegram")
-    estado = lambda: next(a for a in cliente.get("/api/alertas").json() if a["id"] == alerta["id"])
-    assert pasar().status_code == 409   # sin bot configurado no se promete un mensaje
-    monkeypatch.setattr(telegram, "TELEGRAM_BOT_TOKEN", "prueba")
-    monkeypatch.setattr(telegram, "api", api_falsa)
-    assert "no ha conectado" in pasar().json()["detail"]
-
-    llega("/start inventado")
-    facturacion = cliente.como("facturacion")
-    assert not facturacion.get("/api/telegram").json()["conectado"]
-    llega("/start " + facturacion.post("/api/telegram/enlace").json()["url"].split("start=")[1])
-    assert facturacion.get("/api/telegram").json()["conectado"]
-
-    assert pasar().status_code == 200 and estado()["espera_telegram"]
-    assert alerta["cama"] in enviados[-1]["text"] and "P-0" not in enviados[-1]["text"]
-    llega("Falta la firma", chat=999)   # otro chat no puede responder
-    assert estado()["espera_telegram"]
-    llega("El médico no ha firmado la epicrisis")
-    assert not estado()["espera_telegram"]
-    assert estado()["llamada"]["causa"] == "Documentos o firmas incompletos"
+            telegram.recibir(db, {"chat": {"id": 555, "type": "private"}, "text": texto})
+        assert area.get("/api/telegram").json()["conectado"] == conectado
 
 
 def test_intentos_de_llamada(cliente):
     ruta = "/api/llamadas/ajustes"
-    assert cliente.get(ruta).json() == {"intentos": 1}
+    assert cliente.get(ruta).json()["intentos"] == 1
     assert cliente.como("facturacion").post(ruta, json={"intentos": 3}).status_code == 403
     assert cliente.post(ruta, json={"intentos": 0}).status_code == 422
     assert cliente.post(ruta, json={"intentos": 3}).status_code == 200

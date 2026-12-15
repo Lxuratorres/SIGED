@@ -138,14 +138,24 @@ En **Alertas**, Coordinación puede tocar **Llamar al encargado**. SIGED pregunt
 
 En esta versión la llamada es **simulada**: no marca a ningún teléfono ni tiene costo, la voz es la del navegador y el encargado responde hablando por el micrófono (Chrome o Edge, con internet; el navegador envía ese audio a su servicio de reconocimiento de voz). Las causas se reconocen por palabras clave (`backend/app/llamadas.py`). La pregunta menciona la cama y la tarea, nunca al paciente.
 
-**Si no contesta**, se asume que está ocupado: se le escribe por Telegram. En **Alertas**, Coordinación elige cuántas veces llamar antes de escribirle (de 1 a 5; por defecto, 1). En la simulación, cada intento espera 8 segundos a que alguien toque **Contestar**.
+**Si no contesta o no puede hablar**, la pregunta queda en las alertas de su área (campana y pestaña Alertas) y responde cuando tenga tiempo. Coordinación elige cuántas veces llamar antes de dejarla (de 1 a 5; por defecto, 1). En la simulación, cada intento espera 8 segundos a que alguien toque **Contestar**.
 
-**Si no puede hablar**, lo dice ("no puedo hablar") o toca **No puedo hablar ahora**, y el bot de Telegram le envía la pregunta para que escriba cuando tenga tiempo. Para activarlo:
+### Llamada real al celular (Speko)
 
-1. En Telegram, hablar con **@BotFather**, enviar `/newbot` y copiar el token.
-2. Crear el archivo `backend/.env` con una sola línea: `TELEGRAM_BOT_TOKEN=` seguido del token. Ese archivo no se sube a GitHub. (Con Docker, la línea va en el `.env` de la carpeta principal.)
+1. Crear una clave de API en Speko.
+2. Crear el archivo `backend/.env` (no se sube a GitHub):
+   ```
+   SPEKO_API_KEY=la_clave
+   SPEKO_TELEFONO=+573001234567
+   ```
 3. Iniciar el backend con `uvicorn app.main:app --reload --env-file .env`.
-4. Entrar a SIGED con la cuenta del área (por ejemplo, Facturación), tocar la campana y **Conectar mi Telegram**. Después de correr `seed.py` hay que conectarlo otra vez.
+4. En **Alertas**, cambiar **Llamada** de *Por el navegador* a *Al celular*. Siempre empieza en *Por el navegador* para no gastar saldo sin querer. Si el celular falla, **Continuar por el navegador** corta esa llamada y hace la misma pregunta con el micrófono del computador.
+
+La respuesta se guarda con los mismos pasos de la simulada. Si contesta un buzón de voz, cuenta como no contestada. Cada intento real tiene costo.
+
+### Telegram (pendiente)
+
+La base del bot está en `backend/app/telegram.py`, pero todavía no se usa.
 
 ## Enviar un mensaje HL7 v2 desde la terminal
 
