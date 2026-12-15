@@ -111,6 +111,20 @@ class Alerta(Base):
     escalada: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class Llamada(Base):
+    """Llamada al encargado de un área por una alerta: qué respondió y la causa reconocida."""
+    __tablename__ = "llamadas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    alerta_id: Mapped[int] = mapped_column(ForeignKey("alertas.id"))
+    estado_cama: Mapped[str] = mapped_column(String(30))     # paso atrasado, ej. ALTA_MEDICA
+    usuario: Mapped[str] = mapped_column(String(60))         # quién pidió la llamada
+    inicio: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+    fin: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)   # vacío: no respondió
+    respuesta: Mapped[str | None] = mapped_column(Text, nullable=True)
+    causa: Mapped[str | None] = mapped_column(String(30), nullable=True)    # clave en llamadas.CAUSAS
+
+
 class Reserva(Base):
     """Reserva tipo hotel para un paciente que va a llegar: cirugía programada, traslado de UCI,
     remisión o ingreso desde urgencias. Puede reservar solo la cama o el quirófano y la cama."""

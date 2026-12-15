@@ -415,3 +415,27 @@ button.escaner-boton:active:not(:disabled) { transform: scale(.98); }
 .ventana-qr::backdrop { background: rgba(29, 36, 51, .55); }
 .ventana-qr img { width: 100%; display: block; }
 .ventana-qr .nota { margin: 0 0 6px; }
+
+/* ---------- Llamada al encargado ---------- */
+.llamar { margin-left: auto; background: var(--marino); color: #fff; border-color: var(--marino); border-radius: 999px; font-size: 13.5px; font-weight: 600; }
+.llamar:hover:not(:disabled) { background: var(--marino-osc); color: #fff; }
+.causa { display: flex; flex-direction: column; gap: 4px; background: var(--primario-suave); border-radius: 12px; padding: 11px 14px; margin: 10px 0; font-size: 14px; line-height: 1.45; }
+.causas { background: var(--tarjeta); border-radius: 16px; padding: 16px 18px; box-shadow: var(--sombra); margin-top: 8px; }
+.causas h3 { margin: 0 0 6px; }
+.causa-fila { display: grid; grid-template-columns: 72px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--borde); font-size: 14px; }
+.causa-fila > strong { color: var(--marino); }
+.causa-fila p { margin: 3px 0 0; color: var(--suave); }
+.llamada { border: none; border-radius: var(--radio); padding: 0 22px 20px; width: min(460px, 94vw); max-height: 92vh; overflow-y: auto; color: var(--texto); box-shadow: 0 20px 50px rgba(20, 60, 70, .25); }
+.llamada::backdrop { background: rgba(29, 36, 51, .55); }
+.llamada header { margin: 0 -22px 16px; padding: 20px; background: var(--primario-osc); color: #fff; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 14px; }
+.llamada header strong { font-size: 22px; margin-top: 6px; }
+.llamada header.timbrando { animation: timbre 1.2s ease-in-out infinite; }
+@keyframes timbre { 50% { background: var(--primario); } }
+.dialogo { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.dialogo p { margin: 0; padding: 10px 14px; border-radius: 14px; max-width: 88%; font-size: 14.5px; line-height: 1.45; }
+.dialogo b { display: block; font-size: 12px; }
+.dialogo .ia { background: #edf2f3; align-self: flex-start; }
+.dialogo .area { background: var(--reservada); align-self: flex-end; }
+.llamada .botones button { font-size: 13px; padding: 7px 12px; }
+.colgar { width: 100%; margin-top: 12px; border-radius: 999px; }
+@media (prefers-reduced-motion: reduce) { .llamada header.timbrando { animation: none; } }

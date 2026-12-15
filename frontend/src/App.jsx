@@ -152,7 +152,7 @@ function Tablero({ usuario, onSalir }) {
           </div>
         )}
         {pestana === 'Cuellos de botella' && <Cuellos />}
-        {pestana === 'Alertas' && <Alertas alertas={alertas} />}
+        {pestana === 'Alertas' && <Alertas alertas={alertas} usuario={usuario} onCambio={recargar} />}
         {pestana === 'Reservas' && <Reservas usuario={usuario} camas={camas} onCambio={recargar} />}
         {pestana === 'Pronóstico' && <Pronostico camas={camas} />}
         {pestana === 'Indicadores' && <Indicadores />}

@@ -11,17 +11,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import servicios
+from . import llamadas, servicios
 from .auth import cuenta_actual, router as auth_router, solo
 from .config import CORS_ORIGINS, SLA_CHECK_SECONDS
 from .db import Base, SessionLocal, engine, get_db
 from .catalogos import MEDICOS, PREFIJO_RESERVA, RECURSOS, TIPOS_RESERVA
 from .esquemas import (AsignarReserva, CambioEstado, Evolucion, Ingreso, Lectura, NuevaReserva, Prefactura,
-                       SimularLlegada, SimularPaso)
+                       RespuestaLlamada, SimularLlegada, SimularPaso)
 from .estados import NOMBRES, SLA, TRANSICIONES, ROL_QUE_REGISTRA, TransicionInvalida
 from .fhir import router as fhir_router
 from .hl7v2 import router as hl7_router
-from .models import Alerta, Cama, Cuenta, EventoCama, Paciente, Reserva
+from .models import Alerta, Cama, Cuenta, EventoCama, Llamada, Paciente, Reserva
 from .recorrido import LECTORES, NOMBRES_FUENTE, NOMBRES_RUTA, PUNTOS, RUTAS, SLA_PUNTO
 
 logging.basicConfig(level=logging.INFO)
@@ -198,7 +198,8 @@ def _alerta_json(db: Session, a: Alerta) -> dict:
             "resuelta": a.resuelta.isoformat(timespec="minutes") if a.resuelta else None,
             "vista": a.vista.isoformat(timespec="minutes") if a.vista else None,
             "vista_por": a.vista_por,
-            "escalada": a.escalada is not None}
+            "escalada": a.escalada is not None,
+            "llamada": llamadas.ultima(db, a)}
 
 
 @tablero.get("/api/alertas", tags=["Alertas"])
@@ -224,6 +225,34 @@ def alerta_vista(alerta_id: int, cuenta: Cuenta = Depends(cuenta_actual), db: Se
     if not alerta:
         raise HTTPException(404, "Alerta no encontrada")
     return _alerta_json(db, servicios.marcar_vista(db, alerta, cuenta.correo))
+
+
+@tablero.post("/api/alertas/{alerta_id}/llamada", tags=["Llamadas"], summary="Llamar al encargado del área (simulada)")
+def llamar(alerta_id: int, cuenta: Cuenta = Depends(solo("coordinacion")), db: Session = Depends(get_db)):
+    alerta = db.get(Alerta, alerta_id)
+    if not alerta:
+        raise HTTPException(404, "Alerta no encontrada")
+    try:
+        return llamadas.iniciar(db, alerta, cuenta.correo)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@tablero.post("/api/llamadas/{llamada_id}/respuesta", tags=["Llamadas"], summary="Guarda lo que contó el encargado",
+              dependencies=[Depends(solo("coordinacion"))])
+def responder_llamada(llamada_id: int, r: RespuestaLlamada, db: Session = Depends(get_db)):
+    llamada = db.get(Llamada, llamada_id)
+    if not llamada:
+        raise HTTPException(404, "Llamada no encontrada")
+    try:
+        return llamadas.responder(db, llamada, r.respuesta)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@tablero.get("/api/llamadas/causas", tags=["Llamadas"], summary="Causas más repetidas y su recomendación")
+def causas_llamadas(db: Session = Depends(get_db)):
+    return llamadas.resumen(db)
 
 
 @tablero.post("/api/alertas/revisar", tags=["Alertas"], summary="Forzar revisión de tiempos máximos")

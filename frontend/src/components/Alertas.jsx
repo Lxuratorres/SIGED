@@ -1,22 +1,51 @@
+import { useCallback, useEffect, useState } from 'react'
+import { api } from '../api.js'
 import { ROLES } from '../App.jsx'
 import { fechaCorta } from './MapaCamas.jsx'
+import Llamada, { Causa } from './Llamada.jsx'
 
-export default function Alertas({ alertas }) {
-  if (!alertas.length) return <p className="vacio">Sin alertas abiertas. Todas las camas están dentro de sus tiempos máximos.</p>
+export default function Alertas({ alertas, usuario, onCambio }) {
+  const [llamando, setLlamando] = useState(null) // alerta por la que se está llamando
+  const [causas, setCausas] = useState([])
+  const cargarCausas = useCallback(() => api.causasLlamadas().then(setCausas).catch(() => {}), [])
+  useEffect(() => { cargarCausas() }, [cargarCausas])
+
   return (
     <section className="lista-alertas">
-      <p className="explica">Cada alerta le llega al área responsable en la campana de SIGED y, si lo activa, como aviso en su celular o computador. Si nadie la atiende a tiempo, también le llega a Coordinación.</p>
+      {alertas.length
+        ? <p className="explica">Cada alerta le llega al área responsable en la campana de SIGED y, si lo activa, como aviso en su celular o computador. Si nadie la atiende a tiempo, también le llega a Coordinación.</p>
+        : <p className="vacio">Sin alertas abiertas. Todas las camas están dentro de sus tiempos máximos.</p>}
       {alertas.map((a) => (
         <div key={a.id} className="alerta">
           <div><strong>Cama {a.cama}</strong> · {a.estado}</div>
           <p>{a.mensaje}</p>
+          {a.llamada && <Causa llamada={a.llamada} />}
           <div className="alerta-pie">
             <span className="nota">Responsable: {ROLES[a.responsable] || a.responsable} · desde {fechaCorta(a.creada)}</span>
             {a.escalada && <span className="chip rojo">Escalada a Coordinación</span>}
             <span className={`chip ${a.vista ? '' : 'gris'}`}>{a.vista ? `Vista por ${a.vista_por}` : 'Sin ver'}</span>
+            {usuario.rol === 'coordinacion' && (
+              <button className="llamar" onClick={() => setLlamando(a)}>{a.llamada ? 'Volver a llamar' : 'Llamar al encargado'}</button>
+            )}
           </div>
         </div>
       ))}
+
+      {causas.length > 0 && (
+        <div className="causas">
+          <h3>Causas más repetidas según las llamadas</h3>
+          {causas.map((c) => (
+            <div key={c.paso + c.causa} className="causa-fila">
+              <strong>{c.veces} {c.veces === 1 ? 'vez' : 'veces'}</strong>
+              <div><b>{c.causa}</b> · {c.paso}<p>{c.recomendacion}</p></div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {llamando && (
+        <Llamada alerta={llamando} onCerrar={() => setLlamando(null)} onRegistrada={() => { cargarCausas(); onCambio() }} />
+      )}
     </section>
   )
 }
