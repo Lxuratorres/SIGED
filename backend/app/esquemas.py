@@ -53,6 +53,7 @@ class Lectura(BaseModel):
     tag: str = Field(min_length=4, max_length=64, examples=["P-0015"],
                      description="Código del paciente o número de serie de la manilla o tarjeta NFC")
     lector: str | None = Field(None, examples=["RFID-PORTERIA-01"])
+    medio: Literal["nfc", "qr"] = Field("nfc", description="Qué leyó el escáner móvil: la manilla o el QR")
     ruta: Literal["hospitalizacion", "cirugia_ambulatoria"] = Field(
         "cirugia_ambulatoria", description="Ruta del paciente si la manilla es nueva (solo escáner móvil)")
 

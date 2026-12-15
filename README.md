@@ -124,7 +124,9 @@ Se abre con **Abrir escáner** en la pantalla inicial o directo en `/#escaner`. 
 - **Simulación:** el botón ESCANEAR envía la lectura del paciente elegido. "Manilla nueva" recibe a un paciente en Portería.
 - **Tarjeta NFC:** lee el número de serie de una tarjeta o manilla real. La primera lectura la vincula a un paciente nuevo; cuando ese paciente sale, la tarjeta queda libre.
 
-Las dos usan `POST /api/lecturas` sin `lector`. Las antenas fijas siguen enviando su `lector`. Una segunda lectura de la misma manilla antes de 2 segundos no avanza al paciente (`ESPERA_RELECTURA_SEG`).
+- **Cámara QR:** respaldo por si falla la manilla. El QR sale en **Ver QR**, en la tarjeta de cada paciente, y solo lleva su código. La cámara puede moverse con el paciente (registra el siguiente paso) o quedar fija en un punto (registra ese punto y nunca lo devuelve a uno anterior). En el PC funciona con `http://localhost:5173`; en el celular necesita `https://`.
+
+La simulación, la tarjeta y la cámara móvil usan `POST /api/lecturas` sin `lector`. Las cámaras fijas envían `CAM-<PUNTO>`, por ejemplo `CAM-QUIROFANO`. Las antenas fijas siguen enviando su `lector`. Una segunda lectura de la misma manilla antes de 2 segundos no avanza al paciente (`ESPERA_RELECTURA_SEG`).
 
 **Requisitos para NFC:** Chrome en Android, NFC encendido, tarjeta de 13,56 MHz (las de 125 kHz no las lee ningún celular) y una dirección `https://`. En VS Code: pestaña **Puertos → Reenviar un puerto → 5173** y abrir en el celular la dirección que aparece.
 

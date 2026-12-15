@@ -266,7 +266,7 @@ def recorrido(paciente_id: int, db: Session = Depends(get_db)):
 def _lectura_movil(db: Session, l: Lectura, siged_sesion: str | None) -> dict:
     cuenta_actual(siged_sesion, db)   # el escáner lo usa una persona: exige haber iniciado sesión
     try:
-        paciente, evento, nuevo, repetida = servicios.escanear(db, l.tag, l.ruta)
+        paciente, evento, nuevo, repetida = servicios.escanear(db, l.tag, l.ruta, l.medio)
     except LookupError as e:
         raise HTTPException(404, str(e))
     except (ValueError, TransicionInvalida) as e:
@@ -287,6 +287,10 @@ def lectura(l: Lectura, siged_sesion: str | None = Cookie(None), db: Session = D
         raise HTTPException(404, f"La manilla {l.tag} no está asociada a un paciente")
     punto, fuente = LECTORES[l.lector]
     try:
+        if fuente == "camara":
+            evento, repetida = servicios.leer_camara(db, paciente, punto, l.lector)
+            return {**servicios.recorrido_paciente(db, paciente),
+                    "registro": {"punto": evento.punto, "nuevo": False, "repetida": repetida}}
         servicios.registrar_punto(db, paciente, punto, fuente, l.lector)
     except ValueError as e:
         raise HTTPException(409, str(e))

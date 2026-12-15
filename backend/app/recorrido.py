@@ -33,7 +33,7 @@ FUENTE_TIPICA = {
 }
 
 NOMBRES_FUENTE = {"rfid": "Antena RFID", "ble": "Baliza BLE", "hl7": "HIS (HL7 v2)", "fhir": "HIS (FHIR)",
-                  "nfc": "Escáner móvil (manilla)", "manual": "Registro manual"}
+                  "nfc": "Escáner móvil (manilla)", "qr": "Escáner móvil (QR)", "camara": "Cámara (QR)", "manual": "Registro manual"}
 
 # Antenas y balizas: en qué punto está instalada cada una
 LECTORES = {
@@ -44,6 +44,9 @@ LECTORES = {
     "BLE-HOSP-P3": ("HABITACION", "ble"),
     "RFID-PORTERIA-02": ("SALIDA", "rfid"),
 }
+
+# Cámaras fijas que leen el QR del paciente, como respaldo de la manilla: una por punto
+LECTORES.update({f"CAM-{punto}": (punto, "camara") for punto in PUNTOS})
 
 # Tiempo máximo (minutos) que el paciente puede esperar en un punto antes de pasar al siguiente.
 # La estancia clínica (cirugía y hospitalización) no se mide como demora.

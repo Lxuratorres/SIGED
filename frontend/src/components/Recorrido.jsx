@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { duracion } from '../tiempo.js'
+import CodigoQR from './CodigoQR.jsx'
 
 const FILTROS = [['', 'Todas las rutas'], ['hospitalizacion', 'Hospitalización'], ['cirugia_ambulatoria', 'Cirugía ambulatoria']]
-const ETIQUETA_FUENTE = { rfid: 'RFID', ble: 'BLE', hl7: 'HIS', fhir: 'HIS', nfc: 'Manilla', manual: 'Manual' }
+const ETIQUETA_FUENTE = { rfid: 'RFID', ble: 'BLE', hl7: 'HIS', fhir: 'HIS', nfc: 'Manilla', qr: 'QR', camara: 'Cámara', manual: 'Manual' }
 
 // Fecha y hora local en el formato de HL7 v2 (AAAAMMDDHHMMSS)
 function marcaLocal() {
@@ -119,12 +120,13 @@ export default function Recorrido({ onCambio }) {
   const [recorridos, setRecorridos] = useState(null)
   const [auto, setAuto] = useState(false)
   const [aviso, setAviso] = useState('')
+  const [verQr, setVerQr] = useState(null) // paciente cuyo QR está abierto
   const [escaneado, setEscaneado] = useState(null) // última manilla leída: { id, fecha }
   const vistos = useRef(null) // último registro conocido de cada paciente
 
   const cargar = useCallback(() => api.recorridos().then((todos) => {
     // Si el escáner registró algo desde la consulta anterior, ese paciente sube al primer lugar
-    const nuevos = todos.filter((r) => vistos.current && r.ultima_fuente === 'nfc'
+    const nuevos = todos.filter((r) => vistos.current && ['nfc', 'qr', 'camara'].includes(r.ultima_fuente)
       && vistos.current.get(r.paciente.id) !== r.ultimo_registro)
     if (nuevos.length) {
       const r = nuevos.reduce((a, b) => (b.ultimo_registro > a.ultimo_registro ? b : a))
@@ -213,6 +215,7 @@ export default function Recorrido({ onCambio }) {
                         {r.maximo ? ` (máx. ${duracion(r.maximo)})` : ''}
                       </span>
                       {r.fuera_de_tiempo && <span className="chip rojo">Fuera de tiempo</span>}
+                      <button className="mini" onClick={() => setVerQr(pac)}>Ver QR</button>
                       <button className="mini" onClick={() => ejecutar(() => api.simularSiguiente(pac.id))}>
                         Simular siguiente lectura
                       </button>
@@ -225,6 +228,8 @@ export default function Recorrido({ onCambio }) {
           )
         })}
       </div>
+
+      {verQr && <CodigoQR paciente={verQr} onCerrar={() => setVerQr(null)} />}
 
       <Entradas recorridos={recorridos} onHecho={() => { cargar(); onCambio() }} />
     </section>
