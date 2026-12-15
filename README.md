@@ -117,6 +117,19 @@ El prototipo incluye una cuenta de demostración por rol, definidas en `backend/
 
 El guion completo para presentar al jurado está en [`docs/guion-demo.md`](docs/guion-demo.md).
 
+## Escáner de manillas en el celular
+
+Se abre con **Abrir escáner** en la pantalla inicial o directo en `/#escaner`. No hay que elegir la ubicación: cada lectura lleva al paciente al siguiente punto de su ruta y el tablero lo muestra en cerca de un segundo.
+
+- **Simulación:** el botón ESCANEAR envía la lectura del paciente elegido. "Manilla nueva" recibe a un paciente en Portería.
+- **Tarjeta NFC:** lee el número de serie de una tarjeta o manilla real. La primera lectura la vincula a un paciente nuevo; cuando ese paciente sale, la tarjeta queda libre.
+
+Las dos usan `POST /api/lecturas` sin `lector`. Las antenas fijas siguen enviando su `lector`. Una segunda lectura de la misma manilla antes de 2 segundos no avanza al paciente (`ESPERA_RELECTURA_SEG`).
+
+**Requisitos para NFC:** Chrome en Android, NFC encendido, tarjeta de 13,56 MHz (las de 125 kHz no las lee ningún celular) y una dirección `https://`. En VS Code: pestaña **Puertos → Reenviar un puerto → 5173** y abrir en el celular la dirección que aparece.
+
+En el piloto, el alta médica y la facturación deben llegar del HIS y no de un escaneo.
+
 ## Enviar un mensaje HL7 v2 desde la terminal
 
 ```bash

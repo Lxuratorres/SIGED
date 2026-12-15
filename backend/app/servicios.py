@@ -1,14 +1,15 @@
 """Lógica de negocio de SIGED: recorrido del paciente, cambios de estado de la cama, tiempos máximos,
 cuellos de botella, trabajo en paralelo, pronóstico, reservas e indicadores."""
+import re
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import prediccion
-from .config import DEMO_TIME_FACTOR, ESCALAMIENTO_MINUTOS
+from .config import DEMO_TIME_FACTOR, ESCALAMIENTO_MINUTOS, ESPERA_RELECTURA_SEG
 from .estados import NOMBRES, SLA, TRANSICIONES, TransicionInvalida, validar_transicion
-from .models import Alerta, Cama, EventoCama, EventoPaciente, Paciente, Reserva
+from .models import Alerta, Cama, EventoCama, EventoPaciente, Manilla, Paciente, Reserva
 from .nombres_demo import nombre_ficticio, sexo_para
 from .recorrido import (FUENTE_TIPICA, NOMBRES_FUENTE, NOMBRES_RUTA, PUNTOS, RUTAS, SLA_PUNTO,
                         lector_de, siguiente_punto)
@@ -365,6 +366,8 @@ def recorrido_paciente(db: Session, paciente: Paciente, eventos: list[EventoPaci
         "maximo": paso_actual["maximo"] if paso_actual else None,
         "fuera_de_tiempo": bool(paso_actual and paso_actual["fuera_de_tiempo"]),
         "ultima_lectura": eventos[-1].fecha.isoformat(timespec="seconds") if eventos else None,
+        "ultimo_registro": eventos[-1].id if eventos else None,
+        "ultima_fuente": eventos[-1].fuente if eventos else None,
         "pasos": pasos,
     }
 
@@ -388,6 +391,56 @@ def listar_recorridos(db: Session, ruta: str | None = None, terminados: int = 3)
     activos.sort(key=lambda r: (not r["fuera_de_tiempo"], r["ultima_lectura"]))
     cerrados.sort(key=lambda r: r["ultima_lectura"], reverse=True)
     return activos + cerrados[:terminados]
+
+
+# ------------------------------------------------------------------ Escáner móvil de manillas
+
+def _ultimo_evento(db: Session, paciente: Paciente) -> EventoPaciente | None:
+    return db.scalar(select(EventoPaciente).where(EventoPaciente.paciente_id == paciente.id)
+                     .order_by(EventoPaciente.fecha.desc(), EventoPaciente.id.desc()))
+
+
+def escanear(db: Session, tag: str, ruta: str) -> tuple[Paciente, EventoPaciente, bool, bool]:
+    """Lee una manilla sin decir dónde: el paciente pasa al siguiente punto de su ruta.
+
+    'tag' puede ser el código del paciente (P-0015) o el número de serie de una tarjeta. Una tarjeta
+    desconocida, o cuyo paciente ya salió, recibe a un paciente nuevo en Portería.
+    Devuelve (paciente, evento, es_nuevo, es_repetida).
+    """
+    tag = tag.strip()
+    paciente = db.scalar(select(Paciente).where(Paciente.codigo.in_([tag, tag.upper()])))
+    manilla, uid = None, tag.upper()
+    if not paciente:
+        if re.fullmatch(r"P-\d+", uid):   # un código mal escrito no debe crear un paciente
+            raise LookupError(f"No hay ningún paciente con el código {uid}")
+        manilla = db.get(Manilla, uid)
+        paciente = db.get(Paciente, manilla.paciente_id) if manilla else None
+
+    ultimo = _ultimo_evento(db, paciente) if paciente else None
+    if ultimo and abs((datetime.now() - ultimo.fecha).total_seconds()) < ESPERA_RELECTURA_SEG:
+        return paciente, ultimo, False, True
+
+    punto = siguiente_punto(paciente.ruta, ultimo.punto if ultimo else None) if paciente else None
+    nuevo = False
+    if not punto:
+        if paciente and not manilla:
+            raise ValueError(f"El paciente {paciente.codigo} ya salió de la clínica")
+        paciente, nuevo = crear_paciente(db, ruta), True
+        if manilla:
+            manilla.paciente_id = paciente.id
+        else:
+            db.add(Manilla(uid=uid, paciente_id=paciente.id))
+        punto = siguiente_punto(ruta, None)
+
+    lector = f"MOVIL-{punto}"
+    if punto == "HABITACION" and not cama_de(db, paciente):
+        cama = db.scalar(select(Cama).where(Cama.estado == "DISPONIBLE").order_by(Cama.codigo))
+        if not cama:
+            raise ValueError(f"{paciente.codigo} no puede pasar a Habitación: no hay camas disponibles")
+        asignar_cama(db, paciente, cama, "nfc", lector)
+    else:
+        registrar_punto(db, paciente, punto, "nfc", lector)
+    return paciente, _ultimo_evento(db, paciente), nuevo, False
 
 
 # ------------------------------------------------------------------ Simulador de captura automática

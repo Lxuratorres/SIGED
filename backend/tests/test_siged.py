@@ -5,12 +5,15 @@ os.environ["DATABASE_URL"] = "sqlite:///./test_siged.db"
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app import prediccion
 from app.auth import CUENTAS
 from app.config import CLAVE_DEMO
+from app.db import SessionLocal
 from app.estados import TransicionInvalida, validar_transicion
 from app.main import app
+from app.models import Cama
 import seed
 
 
@@ -265,3 +268,63 @@ def test_cerrar_sesion_invalida_el_token(cliente):
     assert c.get("/api/camas").status_code == 200
     c.post("/api/auth/salir")
     assert TestClient(app, cookies={"siged_sesion": token}).get("/api/camas").status_code == 401
+
+
+# ------------------------------------------------------------------ Escáner móvil
+
+@pytest.fixture
+def sin_espera(monkeypatch):
+    monkeypatch.setattr("app.servicios.ESPERA_RELECTURA_SEG", 0)
+
+
+def escanear(cliente, tag, **extra):
+    return cliente.post("/api/lecturas", json={"tag": tag, **extra})
+
+
+def test_escaner_recorre_toda_la_ruta_y_libera_la_tarjeta(cliente, sin_espera):
+    uid = "04:a2:1b:ff:10"
+    puntos, codigos = [], set()
+    for _ in range(8):
+        r = escanear(cliente, uid).json()
+        puntos.append(r["registro"]["punto"])
+        codigos.add(r["paciente"]["codigo"])
+    assert puntos == ["PORTERIA", "ADMISION", "PREQUIRURGICO", "QUIROFANO", "RECUPERACION",
+                      "ALTA_MEDICA", "FACTURACION", "SALIDA"]
+    assert len(codigos) == 1 and r["terminado"]
+    # La tarjeta queda libre: la siguiente lectura recibe a otro paciente en Portería
+    otro = escanear(cliente, uid).json()
+    assert otro["registro"] == {"punto": "PORTERIA", "nuevo": True, "repetida": False}
+    assert otro["paciente"]["codigo"] not in codigos
+    # El paciente aparece en la pantalla inicial, y su código sirve igual que la tarjeta
+    codigo = otro["paciente"]["codigo"]
+    assert codigo in [x["paciente"]["codigo"] for x in cliente.get("/api/recorridos").json()]
+    assert escanear(cliente, codigo.lower()).json()["registro"]["punto"] == "ADMISION"
+
+
+def test_escaner_en_hospitalizacion_mueve_la_cama(cliente, sin_espera):
+    uid = "TARJETA-HOSP"
+    with SessionLocal() as db:   # una cama libre, sin depender de las pruebas anteriores
+        cama = db.scalar(select(Cama).where(Cama.paciente_id.is_(None)))
+        cama.estado, cama.reserva_id = "DISPONIBLE", None
+        db.commit()
+    for _ in range(3):
+        r = escanear(cliente, uid, ruta="hospitalizacion").json()
+    assert r["registro"]["punto"] == "HABITACION" and r["paciente"]["cama"]
+    estado = lambda: next(c for c in cliente.get("/api/camas").json() if c["codigo"] == r["paciente"]["cama"])["estado"]
+    assert estado() == "OCUPADA"
+    vistos = []
+    for _ in range(3):
+        assert escanear(cliente, uid).status_code == 200
+        vistos.append(estado())
+    assert vistos == ["ALTA_MEDICA", "FACTURADA", "PACIENTE_SALIO"]
+
+
+def test_escaner_no_avanza_si_la_manilla_se_lee_dos_veces_seguidas(cliente, monkeypatch):
+    monkeypatch.setattr("app.servicios.ESPERA_RELECTURA_SEG", 60)
+    assert escanear(cliente, "DOBLE-01").json()["registro"]["nuevo"]
+    assert escanear(cliente, "DOBLE-01").json()["registro"] == {"punto": "PORTERIA", "nuevo": False, "repetida": True}
+
+
+def test_escaner_rechaza_codigo_inexistente_y_exige_sesion(cliente):
+    assert escanear(cliente, "P-9999").status_code == 404
+    assert TestClient(app).post("/api/lecturas", json={"tag": "SIN-SESION"}).status_code == 401

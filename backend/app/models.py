@@ -45,6 +45,15 @@ class Paciente(Base):
     prefactura_lista: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class Manilla(Base):
+    """Manilla o tarjeta RFID/NFC física. Se vincula a un paciente en su primera lectura y, cuando
+    ese paciente sale de la clínica, queda libre para el siguiente."""
+    __tablename__ = "manillas"
+
+    uid: Mapped[str] = mapped_column(String(64), primary_key=True)  # número de serie del chip
+    paciente_id: Mapped[int] = mapped_column(ForeignKey("pacientes.id"))
+
+
 class Cama(Base):
     __tablename__ = "camas"
 

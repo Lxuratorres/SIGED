@@ -10,6 +10,10 @@ ESCALAMIENTO_MINUTOS = int(os.getenv("ESCALAMIENTO_MINUTOS", "30"))
 # Factor de tiempo para la demo: 1 = tiempo real. 60 = cada minuto de SLA dura 1 segundo.
 DEMO_TIME_FACTOR = float(os.getenv("DEMO_TIME_FACTOR", "1"))
 
+# Escáner de manillas: si la misma manilla se lee otra vez antes de estos segundos, se toma como
+# la misma lectura y el paciente no avanza (evita saltarse un paso por acercarla dos veces).
+ESPERA_RELECTURA_SEG = float(os.getenv("ESPERA_RELECTURA_SEG", "2"))
+
 # Cada cuántos segundos se revisan los tiempos máximos (SLA)
 SLA_CHECK_SECONDS = int(os.getenv("SLA_CHECK_SECONDS", "15"))
 
