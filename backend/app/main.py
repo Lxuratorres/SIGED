@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import llamadas, servicios
+from . import llamadas, servicios, telegram
 from .auth import cuenta_actual, router as auth_router, solo
 from .config import CORS_ORIGINS, SLA_CHECK_SECONDS
 from .db import Base, SessionLocal, engine, get_db
@@ -38,9 +38,10 @@ async def vigilar_sla():
 @asynccontextmanager
 async def ciclo_vida(app: FastAPI):
     Base.metadata.create_all(engine)
-    tarea = asyncio.create_task(vigilar_sla())
+    tareas = [asyncio.create_task(vigilar_sla()), asyncio.create_task(telegram.escuchar())]
     yield
-    tarea.cancel()
+    for t in tareas:
+        t.cancel()
 
 
 app = FastAPI(title="SIGED API", version="0.2.0", lifespan=ciclo_vida,
@@ -50,6 +51,7 @@ app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials
 app.include_router(fhir_router, prefix="/api")
 app.include_router(hl7_router, prefix="/api")
 app.include_router(auth_router)
+app.include_router(telegram.router)
 
 # Todo lo que usa el tablero exige haber iniciado sesión. Quedan fuera la salud del servicio y las
 # entradas automáticas (antenas, HL7 y FHIR), que envían equipos y no personas.
@@ -199,7 +201,7 @@ def _alerta_json(db: Session, a: Alerta) -> dict:
             "vista": a.vista.isoformat(timespec="minutes") if a.vista else None,
             "vista_por": a.vista_por,
             "escalada": a.escalada is not None,
-            "llamada": llamadas.ultima(db, a)}
+            "llamada": llamadas.ultima(db, a), "espera_telegram": llamadas.espera_telegram(db, a)}
 
 
 @tablero.get("/api/alertas", tags=["Alertas"])
@@ -248,6 +250,21 @@ def responder_llamada(llamada_id: int, r: RespuestaLlamada, db: Session = Depend
         return llamadas.responder(db, llamada, r.respuesta)
     except ValueError as e:
         raise HTTPException(409, str(e))
+
+
+@tablero.post("/api/llamadas/{llamada_id}/telegram", tags=["Llamadas"],
+              summary="El encargado no puede hablar: se le pregunta por Telegram",
+              dependencies=[Depends(solo("coordinacion"))])
+def pasar_a_telegram(llamada_id: int, db: Session = Depends(get_db)):
+    llamada = db.get(Llamada, llamada_id)
+    if not llamada:
+        raise HTTPException(404, "Llamada no encontrada")
+    alerta = db.get(Alerta, llamada.alerta_id)
+    try:
+        telegram.preguntar(db, llamada, llamadas.pregunta(db, alerta), alerta.rol_responsable)
+    except telegram.ErrorTelegram as e:
+        raise HTTPException(409, str(e))
+    return {"despedida": "Está bien. Te envié la pregunta por Telegram para que respondas cuando tengas tiempo."}
 
 
 @tablero.get("/api/llamadas/causas", tags=["Llamadas"], summary="Causas más repetidas y su recomendación")

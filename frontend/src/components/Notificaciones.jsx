@@ -31,6 +31,9 @@ export default function Notificaciones({ usuario, onVerTodas }) {
   const [abierto, setAbierto] = useState(false)
   const [permiso, setPermiso] = useState(soporta ? Notification.permission : 'no')
   const conocidas = useRef(null)
+  const [telegram, setTelegram] = useState(null) // { configurado, conectado }
+  const [enlace, setEnlace] = useState('')
+  useEffect(() => { if (abierto) api.telegram().then(setTelegram).catch(() => {}) }, [abierto, lista])
   const caja = useRef(null)
 
   const cargar = useCallback(async () => {
@@ -80,6 +83,11 @@ export default function Notificaciones({ usuario, onVerTodas }) {
           {soporta && permiso === 'default' && (
             <button className="activar-avisos" onClick={activar}>Activar avisos en este dispositivo</button>
           )}
+          {telegram?.configurado && (telegram.conectado
+            ? <p className="nota">Tu Telegram está conectado.</p>
+            : enlace
+              ? <a className="activar-telegram" href={enlace} target="_blank" rel="noreferrer">Abrir Telegram y tocar Iniciar</a>
+              : <button className="activar-avisos" onClick={() => api.enlaceTelegram().then((r) => setEnlace(r.url)).catch(() => {})}>Conectar mi Telegram</button>)}
           {permiso === 'denied' && <p className="nota">Los avisos están bloqueados en este navegador. Las alertas igual aparecen aquí.</p>}
           {lista.length === 0 ? <p className="nota vacio-mini">No hay tareas fuera de tiempo para tu área.</p> : (
             <ul>

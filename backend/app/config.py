@@ -21,6 +21,9 @@ MODEL_PATH = os.getenv("MODEL_PATH", os.path.join(os.path.dirname(__file__), "..
 
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
 
+# Bot de Telegram para responder por escrito cuando no se puede hablar. Vacío: desactivado.
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+
 # Inicio de sesión: cuentas ficticias (una por rol) para la demostración. En el piloto: CUENTAS_DEMO=0
 CUENTAS_DEMO = os.getenv("CUENTAS_DEMO", "1") == "1"
 CLAVE_DEMO = os.getenv("CLAVE_DEMO", "Siged2026")
