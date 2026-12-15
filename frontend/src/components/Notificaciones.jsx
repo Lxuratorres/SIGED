@@ -31,14 +31,18 @@ export default function Notificaciones({ usuario, onVerTodas }) {
   const [abierto, setAbierto] = useState(false)
   const [permiso, setPermiso] = useState(soporta ? Notification.permission : 'no')
   const conocidas = useRef(null)
-  const [telegram, setTelegram] = useState(null) // { configurado, conectado }
-  const [enlace, setEnlace] = useState('')
-  useEffect(() => { if (abierto) api.telegram().then(setTelegram).catch(() => {}) }, [abierto, lista])
+  const preguntasConocidas = useRef(null)
+  const [preguntas, setPreguntas] = useState([])
   const caja = useRef(null)
 
   const cargar = useCallback(async () => {
     try {
-      const datos = await api.notificaciones()
+      const [datos, pend] = await Promise.all([api.notificaciones(), api.preguntas()])
+      if (preguntasConocidas.current) {
+        pend.filter((p) => !preguntasConocidas.current.has(p.id)).forEach((p) => avisoDispositivo(`SIGED · Cama ${p.cama}`, '¿Qué está pasando? Responde en Alertas'))
+      }
+      preguntasConocidas.current = new Set(pend.map((p) => p.id))
+      setPreguntas(pend)
       if (conocidas.current) {
         datos.filter((n) => !conocidas.current.has(n.id)).forEach((n) => {
           avisoDispositivo(`SIGED · Cama ${n.cama}`, n.escalada ? `Sin atender: ${n.estado}` : `Pendiente: ${n.estado}`)
@@ -66,7 +70,7 @@ export default function Notificaciones({ usuario, onVerTodas }) {
   const marcarVista = async (n) => {
     if (!n.vista) { await api.alertaVista(n.id).catch(() => {}); cargar() }
   }
-  const sinVer = lista.filter((n) => !n.vista).length
+  const sinVer = lista.filter((n) => !n.vista).length + preguntas.length
 
   return (
     <div className="notificaciones" ref={caja}>
@@ -83,12 +87,12 @@ export default function Notificaciones({ usuario, onVerTodas }) {
           {soporta && permiso === 'default' && (
             <button className="activar-avisos" onClick={activar}>Activar avisos en este dispositivo</button>
           )}
-          {telegram?.configurado && (telegram.conectado
-            ? <p className="nota">Tu Telegram está conectado.</p>
-            : enlace
-              ? <a className="activar-telegram" href={enlace} target="_blank" rel="noreferrer">Abrir Telegram y tocar Iniciar</a>
-              : <button className="activar-avisos" onClick={() => api.enlaceTelegram().then((r) => setEnlace(r.url)).catch(() => {})}>Conectar mi Telegram</button>)}
           {permiso === 'denied' && <p className="nota">Los avisos están bloqueados en este navegador. Las alertas igual aparecen aquí.</p>}
+          {preguntas.map((p) => (
+            <button key={p.id} className="pregunta-aviso" onClick={() => { setAbierto(false); onVerTodas() }}>
+              <b>Cama {p.cama}: ¿qué está pasando?</b><span>Te llamamos. Toca para responder.</span>
+            </button>
+          ))}
           {lista.length === 0 ? <p className="nota vacio-mini">No hay tareas fuera de tiempo para tu área.</p> : (
             <ul>
               {lista.map((n) => (

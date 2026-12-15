@@ -9,12 +9,12 @@ import re
 import unicodedata
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .config import DEMO_TIME_FACTOR
 from .estados import NOMBRES, SLA
-from .models import Ajuste, Alerta, Cama, Cuenta, Llamada, SolicitudTelegram
+from .models import Ajuste, Alerta, Cama, Cuenta, Llamada, PreguntaPendiente
 
 # clave -> (causa, palabras que la delatan por su comienzo, sin tildes, recomendación)
 CAUSAS = {
@@ -44,6 +44,15 @@ def clasificar(respuesta: str) -> str:
               for clave, (_, inicios, _) in CAUSAS.items()}
     mejor = max(puntos, key=puntos.get)
     return mejor if puntos[mejor] else "otra"
+
+
+_NO_PUEDE = re.compile(r"\bno (te |le )?puedo (hablar|atender|contestar|responder)|\b(ahora|ahorita) no puedo"
+                       r"|\bestoy (muy )?ocupad|\bllam(ame|eme|ar|a|e) (mas tarde|despues|luego)")
+
+
+def no_puede_hablar(texto: str) -> bool:
+    plano = unicodedata.normalize("NFD", texto.lower())
+    return bool(_NO_PUEDE.search("".join(c for c in plano if not unicodedata.combining(c))))
 
 
 def _tiempo_hablado(minutos: float) -> str:
@@ -89,6 +98,7 @@ def responder(db: Session, llamada: Llamada, respuesta: str) -> dict:
     if llamada.fin:
         raise ValueError("Esta llamada ya terminó")
     llamada.respuesta, llamada.causa, llamada.fin = respuesta.strip(), clasificar(respuesta), datetime.now()
+    db.execute(delete(PreguntaPendiente).where(PreguntaPendiente.alerta_id == llamada.alerta_id))
     db.commit()
     return {**info(llamada), "despedida": "Gracias, queda registrado."}
 
@@ -106,10 +116,27 @@ def ultima(db: Session, alerta: Alerta) -> dict | None:
     return info(llamada) if llamada else None
 
 
-def espera_telegram(db: Session, alerta: Alerta) -> bool:
-    """La última llamada quedó pendiente de respuesta por Telegram."""
-    llamada = db.scalar(select(Llamada).where(Llamada.alerta_id == alerta.id).order_by(Llamada.id.desc()))
-    return bool(llamada and not llamada.fin and db.get(SolicitudTelegram, llamada.id))
+def dejar_pendiente(db: Session, llamada: Llamada, alerta: Alerta) -> None:
+    """Deja la pregunta en las alertas del área. Reemplaza otra pregunta anterior de la misma alerta."""
+    if llamada.fin:
+        raise ValueError("Esta llamada ya terminó")
+    db.execute(delete(PreguntaPendiente).where(PreguntaPendiente.alerta_id == alerta.id))
+    db.add(PreguntaPendiente(llamada_id=llamada.id, alerta_id=alerta.id, rol=alerta.rol_responsable))
+    db.commit()
+
+
+def esperando(db: Session, alerta: Alerta) -> bool:
+    return db.scalar(select(PreguntaPendiente).where(PreguntaPendiente.alerta_id == alerta.id)) is not None
+
+
+def pendientes(db: Session, rol: str) -> list[dict]:
+    """Preguntas que el área tiene por responder."""
+    filas = []
+    for p in db.scalars(select(PreguntaPendiente).where(PreguntaPendiente.rol == rol).order_by(PreguntaPendiente.creada)):
+        alerta = db.get(Alerta, p.alerta_id)
+        filas.append({"id": p.llamada_id, "cama": db.get(Cama, alerta.cama_id).codigo, "estado": NOMBRES[alerta.estado],
+                      "tarea": SLA[alerta.estado]["tarea"], "creada": p.creada.isoformat(timespec="minutes")})
+    return filas
 
 
 def resumen(db: Session) -> list[dict]:

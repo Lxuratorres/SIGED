@@ -21,6 +21,11 @@ MODEL_PATH = os.getenv("MODEL_PATH", os.path.join(os.path.dirname(__file__), "..
 
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
 
+# Llamada real al celular con Speko. Sin clave o sin número, solo hay llamada simulada.
+SPEKO_API_KEY = os.getenv("SPEKO_API_KEY", "").strip()
+SPEKO_TELEFONO = os.getenv("SPEKO_TELEFONO", "").replace(" ", "")   # con indicativo: +573001234567
+SPEKO_AGENTE = os.getenv("SPEKO_AGENTE", "agent_755f3c1c7e7e4954").strip()
+
 # Bot de Telegram para responder por escrito cuando no se puede hablar. Vacío: desactivado.
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 
