@@ -411,3 +411,13 @@ def test_si_no_puede_hablar_responde_por_telegram(cliente, monkeypatch):
     llega("El médico no ha firmado la epicrisis")
     assert not estado()["espera_telegram"]
     assert estado()["llamada"]["causa"] == "Documentos o firmas incompletos"
+
+
+def test_intentos_de_llamada(cliente):
+    ruta = "/api/llamadas/ajustes"
+    assert cliente.get(ruta).json() == {"intentos": 1}
+    assert cliente.como("facturacion").post(ruta, json={"intentos": 3}).status_code == 403
+    assert cliente.post(ruta, json={"intentos": 0}).status_code == 422
+    assert cliente.post(ruta, json={"intentos": 3}).status_code == 200
+    alerta = next(a for a in cliente.get("/api/alertas").json() if a["responsable"] == "facturacion")
+    assert cliente.post(f"/api/alertas/{alerta['id']}/llamada").json()["intentos"] == 3

@@ -16,7 +16,7 @@ from .auth import cuenta_actual, router as auth_router, solo
 from .config import CORS_ORIGINS, SLA_CHECK_SECONDS
 from .db import Base, SessionLocal, engine, get_db
 from .catalogos import MEDICOS, PREFIJO_RESERVA, RECURSOS, TIPOS_RESERVA
-from .esquemas import (AsignarReserva, CambioEstado, Evolucion, Ingreso, Lectura, NuevaReserva, Prefactura,
+from .esquemas import (AjusteLlamadas, AsignarReserva, CambioEstado, Evolucion, Ingreso, Lectura, NuevaReserva, Prefactura,
                        RespuestaLlamada, SimularLlegada, SimularPaso)
 from .estados import NOMBRES, SLA, TRANSICIONES, ROL_QUE_REGISTRA, TransicionInvalida
 from .fhir import router as fhir_router
@@ -265,6 +265,16 @@ def pasar_a_telegram(llamada_id: int, db: Session = Depends(get_db)):
     except telegram.ErrorTelegram as e:
         raise HTTPException(409, str(e))
     return {"despedida": "Está bien. Te envié la pregunta por Telegram para que respondas cuando tengas tiempo."}
+
+
+@tablero.get("/api/llamadas/ajustes", tags=["Llamadas"], summary="Cuántas veces llamar antes de pasar a Telegram")
+def ver_ajustes_llamadas(db: Session = Depends(get_db)):
+    return {"intentos": llamadas.intentos(db)}
+
+
+@tablero.post("/api/llamadas/ajustes", tags=["Llamadas"], dependencies=[Depends(solo("coordinacion"))])
+def cambiar_ajustes_llamadas(a: AjusteLlamadas, db: Session = Depends(get_db)):
+    return {"intentos": llamadas.cambiar_intentos(db, a.intentos)}
 
 
 @tablero.get("/api/llamadas/causas", tags=["Llamadas"], summary="Causas más repetidas y su recomendación")

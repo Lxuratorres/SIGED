@@ -443,3 +443,7 @@ button.escaner-boton:active:not(:disabled) { transform: scale(.98); }
 .hablar p.escuchando { background: var(--verde-suave); color: #156443; font-weight: 600; }
 .hablar .botones button { flex: 1; }
 .activar-telegram { display: block; text-align: center; margin-bottom: 10px; padding: 10px; background: var(--primario-osc); color: #fff; border-radius: 999px; font-weight: 600; text-decoration: none; }
+.ajuste-llamadas { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--tarjeta); border-radius: 16px; padding: 12px 18px; box-shadow: var(--sombra); font-size: 14px; }
+.ajuste-llamadas select { padding: 7px 10px; }
+.contestar { width: 100%; padding: 14px; border-radius: 999px; background: #15704a; border-color: #15704a; color: #fff; font-weight: 700; font-size: 16px; }
+.contestar:hover:not(:disabled) { background: #0f5738; color: #fff; }

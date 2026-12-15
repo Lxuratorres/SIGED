@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .config import DEMO_TIME_FACTOR
 from .estados import NOMBRES, SLA
-from .models import Alerta, Cama, Cuenta, Llamada, SolicitudTelegram
+from .models import Ajuste, Alerta, Cama, Cuenta, Llamada, SolicitudTelegram
 
 # clave -> (causa, palabras que la delatan por su comienzo, sin tildes, recomendación)
 CAUSAS = {
@@ -59,6 +59,18 @@ def pregunta(db: Session, alerta: Alerta) -> str:
             f"en {NOMBRES[alerta.estado]}. Está pendiente {SLA[alerta.estado]['tarea']}. ¿Qué está pasando?")
 
 
+def intentos(db: Session) -> int:
+    """Veces que se llama al encargado antes de escribirle por Telegram. Por defecto, una."""
+    ajuste = db.get(Ajuste, "intentos_llamada")
+    return ajuste.valor if ajuste else 1
+
+
+def cambiar_intentos(db: Session, valor: int) -> int:
+    db.merge(Ajuste(clave="intentos_llamada", valor=valor))
+    db.commit()
+    return valor
+
+
 def iniciar(db: Session, alerta: Alerta, usuario: str) -> dict:
     if alerta.resuelta:
         raise ValueError("Esta alerta ya se resolvió")
@@ -69,6 +81,7 @@ def iniciar(db: Session, alerta: Alerta, usuario: str) -> dict:
     return {
         "id": llamada.id, "pregunta": pregunta(db, alerta),
         "encargado": encargado.nombre if encargado else "", "rol": alerta.rol_responsable,
+        "intentos": intentos(db),
     }
 
 
