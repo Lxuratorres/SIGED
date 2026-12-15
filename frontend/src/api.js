@@ -36,6 +36,9 @@ export const api = {
   alertas: () => pedir('/alertas'),
   notificaciones: () => pedir('/notificaciones'),
   alertaVista: (id) => post(`/alertas/${id}/vista`, {}),
+  llamar: (alertaId) => post(`/alertas/${alertaId}/llamada`, {}),
+  responderLlamada: (id, respuesta) => post(`/llamadas/${id}/respuesta`, { respuesta }),
+  causasLlamadas: () => pedir('/llamadas/causas'),
   indicadores: () => pedir('/indicadores'),
   // Recorrido del paciente y captura automática
   recorridos: (ruta) => pedir(`/recorridos${ruta ? `?ruta=${ruta}` : ''}`),

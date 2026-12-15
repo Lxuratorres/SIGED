@@ -1,5 +1,6 @@
 """Pruebas automáticas de SIGED. Ejecutar desde la carpeta backend:  pytest -q"""
 import os
+from datetime import datetime, timedelta
 
 os.environ["DATABASE_URL"] = "sqlite:///./test_siged.db"
 
@@ -12,6 +13,7 @@ from app.auth import CUENTAS
 from app.config import CLAVE_DEMO
 from app.db import SessionLocal
 from app.estados import TransicionInvalida, validar_transicion
+from app.llamadas import clasificar
 from app.main import app
 from app.models import Cama
 import seed
@@ -340,3 +342,36 @@ def test_qr_movil_y_camara_fija(cliente, sin_espera):
     for punto in ("QUIROFANO", "PORTERIA"):
         assert camara(punto).json()["registro"] == {"punto": "QUIROFANO", "nuevo": False, "repetida": True}
     assert camara("HABITACION").status_code == 409   # no es parte de su ruta
+
+
+# ------------------------------------------------------------------ Llamada al encargado
+
+@pytest.mark.parametrize("respuesta, causa", [
+    ("Falta la autorización de la EPS", "autorizacion"),
+    ("El médico no ha firmado la epicrisis, falta la firma", "documentos"),
+    ("Estoy sola en el turno", "personal"),
+    ("La familia no ha venido a recogerlo", "transporte"),
+    ("No sé, estoy averiguando", "otra"),
+])
+def test_clasificar_causa(respuesta, causa):
+    assert clasificar(respuesta) == causa
+
+
+def test_llamada_al_encargado(cliente):
+    with SessionLocal() as db:
+        cama = db.scalar(select(Cama).order_by(Cama.codigo))
+        cama.estado, cama.estado_desde = "ALTA_MEDICA", datetime.now() - timedelta(minutes=150)
+        db.commit()
+        codigo = cama.codigo
+    cliente.post("/api/alertas/revisar")
+    buscar = lambda: next(a for a in cliente.get("/api/alertas").json() if a["cama"] == codigo)
+    ruta = f"/api/alertas/{buscar()['id']}/llamada"
+    assert cliente.como("admisiones").post(ruta).status_code == 403
+    ll = cliente.post(ruta).json()
+    assert codigo in ll["pregunta"] and "2 horas y 30 minutos" in ll["pregunta"] and "P-0" not in ll["pregunta"]
+    assert buscar()["llamada"] is None   # todavía no ha respondido
+    r = cliente.post(f"/api/llamadas/{ll['id']}/respuesta", json={"respuesta": "Falta la autorización de la EPS"}).json()
+    assert r["causa"] == "Autorización de la EPS pendiente" and "antes del alta" in r["recomendacion"]
+    assert cliente.post(f"/api/llamadas/{ll['id']}/respuesta", json={"respuesta": "otra vez"}).status_code == 409
+    assert buscar()["llamada"]["causa"] == r["causa"]
+    assert cliente.get("/api/llamadas/causas").json()[0]["veces"] == 1

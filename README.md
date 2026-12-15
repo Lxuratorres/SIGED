@@ -132,6 +132,12 @@ La simulación, la tarjeta y la cámara móvil usan `POST /api/lecturas` sin `le
 
 En el piloto, el alta médica y la facturación deben llegar del HIS y no de un escaneo.
 
+## Llamada al encargado
+
+En **Alertas**, Coordinación puede tocar **Llamar al encargado**. SIGED pregunta qué está pasando, guarda la respuesta, reconoce la causa y muestra una recomendación. Abajo quedan las causas más repetidas por paso.
+
+En esta versión la llamada es **simulada**: no marca a ningún teléfono ni tiene costo, la voz es la del navegador y la respuesta se escribe. Las causas se reconocen por palabras clave (`backend/app/llamadas.py`). La pregunta menciona la cama y la tarea, nunca al paciente.
+
 ## Enviar un mensaje HL7 v2 desde la terminal
 
 ```bash
